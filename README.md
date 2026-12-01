@@ -46,3 +46,10 @@ Original static recompilation: [sp00nznet/metalslug](https://github.com/sp00nzne
 The upstream project uses MIT licensing for its own code. Original notices and all third-party licenses must accompany imported source. See [publication policy](docs/PUBLICATION.md).
 
 Metal Slug belongs to its respective rights holders (SNK). This is an unofficial fan project, not endorsed by SNK or Nintendo. No game ROMs, BIOS files, ROM-derived generated source, or ROM-derived executables are distributed.
+
+## V9.1 reference package
+
+- [HardwareFix details and A/B variants](docs/V9.1-HardwareFix.md)
+- [Optional configuration flags](docs/V9.1-FLAGS.md)
+- [Reference ROM checksums](docs/V9.1-ROM-SHA256SUMS.txt)
+- [OpenDSP license](LICENSES/OpenDSP.txt)
