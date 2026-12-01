@@ -1,10 +1,52 @@
-# Metal Slug Native — Old Nintendo 3DS
+<p align="center">
+  <img src="assets/v9.2/banner.png" width="512" alt="Metal Slug Native — original HOME Menu artwork">
+</p>
 
-[English](README.md)
+<h1 align="center">METAL SLUG NATIVE</h1>
+<p align="center"><strong>Recompilação estática para o Nintendo 3DS original</strong></p>
+
+<p align="center">
+  <a href="docs/V9.1-HardwareFix.md"><img src="https://img.shields.io/badge/Old_3DS-V9.1_HardwareFix-48613b?style=flat-square" alt="V9.1 HardwareFix"></a>
+  <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/ARM11-PICA200-c89b42?style=flat-square" alt="ARM11 and PICA200"></a>
+  <a href="docs/V9.2-VISUAL.md"><img src="https://img.shields.io/badge/Pixel_Perfect-320x224-48613b?style=flat-square" alt="320x224"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-657b83?style=flat-square" alt="MIT"></a>
+</p>
+
+<div align="center">
+
+[English](README.md) · **Português (Brasil)**
+
+[Demonstração](#demonstração-no-console-físico) · [Compilação](docs/INSTALLATION.md) · [Arquitetura](docs/ARCHITECTURE.md) · [Histórico](CHANGELOG.md) · [Contribuir](CONTRIBUTING.md)
+
+</div>
+
+---
 
 Port não oficial de Metal Slug (1996, Neo Geo MVS) baseado em recompilação estática, adaptado e otimizado para o **Nintendo 3DS original (Old 3DS)** (`ARM11 MPCore @ 268 MHz`, sem overclock), a partir de [sp00nznet/metalslug](https://github.com/sp00nznet/metalslug) e [NeoGeoRecomp](https://github.com/sp00nznet/neogeorecomp).
 
 > **Distribuição exclusiva de código-fonte (Bring-Your-Own-ROM):** este repositório publica o código-fonte revisado, recompiladores estáticos, patches de submódulos, artes originais de interface e scripts reproduzíveis de compilação. Não distribuímos ROMs comerciais, arquivos BIOS, código C gerado a partir de ROMs nem executáveis `.cia`/`.3dsx` derivados.
+
+## Demonstração no console físico
+
+A gravação de 28,5 segundos feita pelo desenvolvedor mostra a tela de título, o tutorial e o jogo em execução no **Old Nintendo 3DS real**, com a moldura decorativa e o monitor de desempenho na tela inferior.
+
+**[Galeria de demonstração e informações sobre o GIF](assets/demo/README.md)**
+
+### Acabamento visual — V9.2
+
+| Moldura militar | Moldura tática alternativa |
+| :---: | :---: |
+| ![Moldura militar](assets/v9.2/bezel_default.png) | ![Moldura tática](assets/v9.2/bezel_alt.png) |
+
+<p align="center">
+  <img src="assets/v9.2/icon.png" width="96" alt="Ícone do Menu HOME">
+  &nbsp;
+  <img src="assets/v9.2/banner.png" width="384" alt="Banner do Menu HOME">
+</p>
+
+<p align="center"><em>Artes de interface originais do projeto — não são capturas de gameplay.</em></p>
+
+O vídeo confirma a exibição da moldura no console físico. A validação prolongada da V9.2, incluindo Menu HOME e áudio, continua em aberto. [Detalhes da V9.2](docs/V9.2-VISUAL.md).
 
 ## Destaques técnicos
 
@@ -16,16 +58,24 @@ Port não oficial de Metal Slug (1996, Neo Geo MVS) baseado em recompilação es
 
 ## Validação no Old 3DS Físico (Referência `V9.1-HardwareFix`)
 
-Testado no **Old Nintendo 3DS físico** (build `V9.1-HardwareFix`, sem overclock):
+| Métrica | Resultado no aparelho físico |
+| :--- | ---: |
+| Quadros simulados | **90.354** |
+| Quadros apresentados | **45.176** |
+| Falhas de apresentação | **0** |
+| Período médio ativo | **17,327 ms** |
+| FPS ativo estimado | **~57,7** |
+| Heap livre | 18.850.336 B |
+| RAM linear livre | 2.059.264 B |
+| Underruns de áudio (boot / execução) | 6 / 386 |
 
-- **90.354 quadros simulados / 45.176 apresentações**, **0 falhas de apresentação gráfica** e saída limpa (`exit: 0`).
-- **17,327 ms** de período médio ativo por quadro (estimativa de **~57,7 FPS** durante execução ativa; o FPS por relógio global foi menor devido a descontinuidade/pausa no log).
-- **Memória antes do cleanup:** `18.850.336 B` de heap livre, `2.059.264 B` de RAM linear livre.
-- Underruns residuais de áudio (`6` no boot / `386` em runtime) e cobertura de todas as missões seguem documentados em aberto. Métricas de emulador (Azahar) são separadas dos dados físicos.
+O teste foi concluído com saída normal (`exit: 0`), sem overclock. O FPS ativo é estimado a partir do período médio; o relógio global registrou uma descontinuidade. Não é uma alegação de 60 FPS sustentados. Ainda há melhorias de áudio e validação de todas as missões por fazer.
 
-Veja [Histórico Técnico e Medições](docs/DEVELOPMENT.md) e [Arquitetura do Port](docs/ARCHITECTURE.md).
+[Histórico técnico](docs/DEVELOPMENT.md) · [Arquitetura do port](docs/ARCHITECTURE.md)
 
 ## Como compilar do zero no Linux
+
+> O projeto publica o código-fonte e os scripts, não o jogo pronto. Utilize seus próprios dumps. A compilação independente em uma clonagem limpa ainda precisa de confirmação.
 
 1. Instale as ferramentas Linux (`git`, `cmake`, `ninja`, `gcc`/`g++`, `python3`, `libsdl2-dev`, Python `Pillow`) e o **devkitPro / devkitARM** (`3ds-dev`: `libctru`, `citro2d`, `citro3d`, `picasso`, `tex3ds`, `3dsxtool`, `bannertool`, `makerom`).
 2. Clone com submódulos e aplique os patches revisados:
