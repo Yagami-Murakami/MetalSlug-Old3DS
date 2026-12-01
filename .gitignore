@@ -1,0 +1,51 @@
+# Local game data (never commit)
+roms/
+**/roms/
+*.rom
+*.bios
+*.zip
+*.7z
+*.rar
+*.p1
+*.s1
+*.m1
+*.c1
+*.c2
+*.c3
+*.c4
+*.v1
+*.v2
+*.sp1
+*.sfix
+*.sm1
+*.lo
+*.bin
+# Generated or built content
+build/
+build-*/
+**/generated/
+dist/
+SD-PRONTO*/
+*.cia
+*.3dsx
+*.elf
+*.o
+*.a
+*.map
+*.smdh
+*.bann
+# Local development and test outputs
+*.log
+*.dmp
+*.mkv
+*.mp4
+*.wav
+tests/evidencias*/
+.env
+.env.*
+*.pem
+*.key
+.codex/
+.cache/
+__pycache__/
+# Explicit allowlist review is required; these patterns are not a complete audit.
