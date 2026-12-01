@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="assets/v9.2/banner.png" width="512" alt="Metal Slug Native — original HOME Menu artwork">
-</p>
-
 <h1 align="center">METAL SLUG NATIVE</h1>
 <p align="center"><strong>Recompilação estática para o Nintendo 3DS original</strong></p>
 
@@ -28,25 +24,17 @@ Port não oficial de Metal Slug (1996, Neo Geo MVS) baseado em recompilação es
 
 ## Demonstração no console físico
 
-A gravação de 28,5 segundos feita pelo desenvolvedor mostra a tela de título, o tutorial e o jogo em execução no **Old Nintendo 3DS real**, com a moldura decorativa e o monitor de desempenho na tela inferior.
-
-**[Galeria de demonstração e informações sobre o GIF](assets/demo/README.md)**
-
-### Acabamento visual — V9.2
-
-| Moldura militar | Moldura tática alternativa |
-| :---: | :---: |
-| ![Moldura militar](assets/v9.2/bezel_default.png) | ![Moldura tática](assets/v9.2/bezel_alt.png) |
-
 <p align="center">
-  <img src="assets/v9.2/icon.png" width="96" alt="Ícone do Menu HOME">
-  &nbsp;
-  <img src="assets/v9.2/banner.png" width="384" alt="Banner do Menu HOME">
+  <img src="assets/demo/old3ds-gameplay.gif" width="400" alt="Gameplay real no Old Nintendo 3DS — Metal Slug Native">
 </p>
 
-<p align="center"><em>Artes de interface originais do projeto — não são capturas de gameplay.</em></p>
+<p align="center"><em>Gravação do aparelho físico: tela de título, tutorial, gameplay, moldura V9.2 e HUD de desempenho. 28,5 segundos em loop, sem áudio.</em></p>
 
-O vídeo confirma a exibição da moldura no console físico. A validação prolongada da V9.2, incluindo Menu HOME e áudio, continua em aberto. [Detalhes da V9.2](docs/V9.2-VISUAL.md).
+A demonstração é uma gravação real do console, não uma renderização de emulador nem uma imagem gerada por IA. O GIF não comprova estabilidade em todas as missões ou qualidade de áudio.
+
+[Detalhes da demonstração](assets/demo/README.md) · [Acabamento visual V9.2](docs/V9.2-VISUAL.md)
+
+---
 
 ## Destaques técnicos
 
