@@ -1,0 +1,1244 @@
+diff --git a/z80.c b/z80.c
+index 366c508..ed23f0c 100644
+--- a/z80.c
++++ b/z80.c
+@@ -46,21 +46,26 @@ static const uint8_t cyc_ddfd[256] = {4, 4, 4, 4, 4, 4, 4, 4, 4, 15, 4, 4, 4, 4,
+ #define GET_BIT(n, val) (((val) >> (n)) & 1)
+ 
+ static inline uint8_t rb(z80* const z, uint16_t addr) {
++  if (z->read_page)
++    return z->read_page[addr >> 11][addr & 0x7FFu];
+   return z->read_byte(z->userdata, addr);
+ }
+ 
+ static inline void wb(z80* const z, uint16_t addr, uint8_t val) {
++  if (z->ram_2k) {
++    if (addr >= 0xF800) z->ram_2k[addr & 0x7FFu] = val;
++    return;
++  }
+   z->write_byte(z->userdata, addr, val);
+ }
+ 
+ static inline uint16_t rw(z80* const z, uint16_t addr) {
+-  return (z->read_byte(z->userdata, addr + 1) << 8) |
+-         z->read_byte(z->userdata, addr);
++  return (rb(z, (uint16_t)(addr + 1)) << 8) | rb(z, addr);
+ }
+ 
+ static inline void ww(z80* const z, uint16_t addr, uint16_t val) {
+-  z->write_byte(z->userdata, addr, val & 0xFF);
+-  z->write_byte(z->userdata, addr + 1, val >> 8);
++  wb(z, addr, val & 0xFF);
++  wb(z, (uint16_t)(addr + 1), val >> 8);
+ }
+ 
+ static inline void pushw(z80* const z, uint16_t val) {
+@@ -109,28 +114,49 @@ static inline void set_hl(z80* const z, uint16_t val) {
+   z->l = val & 0xFF;
+ }
+ 
++static const uint8_t k_sz53[256] = {
++    0x40u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u,
++    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u,
++    0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u,
++    0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u,
++    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u,
++    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u, 0x08u,
++    0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u,
++    0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x20u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u, 0x28u,
++    0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u,
++    0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u,
++    0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u,
++    0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u,
++    0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u,
++    0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x80u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u, 0x88u,
++    0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u,
++    0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA0u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u, 0xA8u,
++};
++static const uint8_t k_sz53p[256] = {
++    0x44u, 0x00u, 0x00u, 0x04u, 0x00u, 0x04u, 0x04u, 0x00u, 0x08u, 0x0Cu, 0x0Cu, 0x08u, 0x0Cu, 0x08u, 0x08u, 0x0Cu,
++    0x00u, 0x04u, 0x04u, 0x00u, 0x04u, 0x00u, 0x00u, 0x04u, 0x0Cu, 0x08u, 0x08u, 0x0Cu, 0x08u, 0x0Cu, 0x0Cu, 0x08u,
++    0x20u, 0x24u, 0x24u, 0x20u, 0x24u, 0x20u, 0x20u, 0x24u, 0x2Cu, 0x28u, 0x28u, 0x2Cu, 0x28u, 0x2Cu, 0x2Cu, 0x28u,
++    0x24u, 0x20u, 0x20u, 0x24u, 0x20u, 0x24u, 0x24u, 0x20u, 0x28u, 0x2Cu, 0x2Cu, 0x28u, 0x2Cu, 0x28u, 0x28u, 0x2Cu,
++    0x00u, 0x04u, 0x04u, 0x00u, 0x04u, 0x00u, 0x00u, 0x04u, 0x0Cu, 0x08u, 0x08u, 0x0Cu, 0x08u, 0x0Cu, 0x0Cu, 0x08u,
++    0x04u, 0x00u, 0x00u, 0x04u, 0x00u, 0x04u, 0x04u, 0x00u, 0x08u, 0x0Cu, 0x0Cu, 0x08u, 0x0Cu, 0x08u, 0x08u, 0x0Cu,
++    0x24u, 0x20u, 0x20u, 0x24u, 0x20u, 0x24u, 0x24u, 0x20u, 0x28u, 0x2Cu, 0x2Cu, 0x28u, 0x2Cu, 0x28u, 0x28u, 0x2Cu,
++    0x20u, 0x24u, 0x24u, 0x20u, 0x24u, 0x20u, 0x20u, 0x24u, 0x2Cu, 0x28u, 0x28u, 0x2Cu, 0x28u, 0x2Cu, 0x2Cu, 0x28u,
++    0x80u, 0x84u, 0x84u, 0x80u, 0x84u, 0x80u, 0x80u, 0x84u, 0x8Cu, 0x88u, 0x88u, 0x8Cu, 0x88u, 0x8Cu, 0x8Cu, 0x88u,
++    0x84u, 0x80u, 0x80u, 0x84u, 0x80u, 0x84u, 0x84u, 0x80u, 0x88u, 0x8Cu, 0x8Cu, 0x88u, 0x8Cu, 0x88u, 0x88u, 0x8Cu,
++    0xA4u, 0xA0u, 0xA0u, 0xA4u, 0xA0u, 0xA4u, 0xA4u, 0xA0u, 0xA8u, 0xACu, 0xACu, 0xA8u, 0xACu, 0xA8u, 0xA8u, 0xACu,
++    0xA0u, 0xA4u, 0xA4u, 0xA0u, 0xA4u, 0xA0u, 0xA0u, 0xA4u, 0xACu, 0xA8u, 0xA8u, 0xACu, 0xA8u, 0xACu, 0xACu, 0xA8u,
++    0x84u, 0x80u, 0x80u, 0x84u, 0x80u, 0x84u, 0x84u, 0x80u, 0x88u, 0x8Cu, 0x8Cu, 0x88u, 0x8Cu, 0x88u, 0x88u, 0x8Cu,
++    0x80u, 0x84u, 0x84u, 0x80u, 0x84u, 0x80u, 0x80u, 0x84u, 0x8Cu, 0x88u, 0x88u, 0x8Cu, 0x88u, 0x8Cu, 0x8Cu, 0x88u,
++    0xA0u, 0xA4u, 0xA4u, 0xA0u, 0xA4u, 0xA0u, 0xA0u, 0xA4u, 0xACu, 0xA8u, 0xA8u, 0xACu, 0xA8u, 0xACu, 0xACu, 0xA8u,
++    0xA4u, 0xA0u, 0xA0u, 0xA4u, 0xA0u, 0xA4u, 0xA4u, 0xA0u, 0xA8u, 0xACu, 0xACu, 0xA8u, 0xACu, 0xA8u, 0xA8u, 0xACu,
++};
++
+ static inline uint8_t get_f(z80* const z) {
+-  uint8_t val = 0;
+-  val |= z->cf << 0;
+-  val |= z->nf << 1;
+-  val |= z->pf << 2;
+-  val |= z->xf << 3;
+-  val |= z->hf << 4;
+-  val |= z->yf << 5;
+-  val |= z->zf << 6;
+-  val |= z->sf << 7;
+-  return val;
++  return z->f;
+ }
+ 
+ static inline void set_f(z80* const z, uint8_t val) {
+-  z->cf = (val >> 0) & 1;
+-  z->nf = (val >> 1) & 1;
+-  z->pf = (val >> 2) & 1;
+-  z->xf = (val >> 3) & 1;
+-  z->hf = (val >> 4) & 1;
+-  z->yf = (val >> 5) & 1;
+-  z->zf = (val >> 6) & 1;
+-  z->sf = (val >> 7) & 1;
++  z->f = val;
+ }
+ 
+ // increments R, keeping the highest byte intact
+@@ -138,24 +164,6 @@ static inline void inc_r(z80* const z) {
+   z->r = (z->r & 0x80) | ((z->r + 1) & 0x7f);
+ }
+ 
+-// returns if there was a carry between bit "bit_no" and "bit_no - 1" when
+-// executing "a + b + cy"
+-static inline bool carry(int bit_no, uint16_t a, uint16_t b, bool cy) {
+-  int32_t result = a + b + cy;
+-  int32_t carry = result ^ a ^ b;
+-  return carry & (1 << bit_no);
+-}
+-
+-// returns the parity of byte: 0 if number of 1 bits in `val` is odd, else 1
+-static inline bool parity(uint8_t val) {
+-  uint8_t nb_one_bits = 0;
+-  for (int i = 0; i < 8; i++) {
+-    nb_one_bits += ((val >> i) & 1);
+-  }
+-
+-  return (nb_one_bits & 1) == 0;
+-}
+-
+ static void exec_opcode(z80* const z, uint8_t opcode);
+ static void exec_opcode_cb(z80* const z, uint8_t opcode);
+ static void exec_opcode_dcb(
+@@ -225,103 +233,99 @@ static inline void cond_jr(z80* const z, bool condition) {
+ 
+ // ADD Byte: adds two bytes together
+ static inline uint8_t addb(z80* const z, uint8_t a, uint8_t b, bool cy) {
+-  const uint8_t result = a + b + cy;
+-  z->sf = result >> 7;
+-  z->zf = result == 0;
+-  z->hf = carry(4, a, b, cy);
+-  z->pf = carry(7, a, b, cy) != carry(8, a, b, cy);
+-  z->cf = carry(8, a, b, cy);
+-  z->nf = 0;
+-  z->xf = GET_BIT(3, result);
+-  z->yf = GET_BIT(5, result);
+-  return result;
++  const uint32_t sum = (uint32_t)a + b + (cy ? 1u : 0u);
++  const uint8_t res = (uint8_t)sum;
++  const uint32_t cbits = sum ^ a ^ b;
++  z->f = (uint8_t)(k_sz53[res] | ((sum >> 8) & Z80_CF) | (cbits & Z80_HF) |
++                   (((cbits >> 5) ^ (cbits >> 6)) & Z80_PF));
++  return res;
+ }
+ 
+ // SUBstract Byte: substracts two bytes (with optional carry)
+ static inline uint8_t subb(z80* const z, uint8_t a, uint8_t b, bool cy) {
+-  uint8_t val = addb(z, a, ~b, !cy);
+-  z->cf = !z->cf;
+-  z->hf = !z->hf;
+-  z->nf = 1;
+-  return val;
+-}
+-
+-// ADD Word: adds two words together
+-static inline uint16_t addw(z80* const z, uint16_t a, uint16_t b, bool cy) {
+-  uint8_t lsb = addb(z, a, b, cy);
+-  uint8_t msb = addb(z, a >> 8, b >> 8, z->cf);
+-
+-  uint16_t result = (msb << 8) | lsb;
+-  z->zf = result == 0;
+-  z->mem_ptr = a + 1;
+-  return result;
+-}
+-
+-// SUBstract Word: substracts two words (with optional carry)
+-static inline uint16_t subw(z80* const z, uint16_t a, uint16_t b, bool cy) {
+-  uint8_t lsb = subb(z, a, b, cy);
+-  uint8_t msb = subb(z, a >> 8, b >> 8, z->cf);
+-
+-  uint16_t result = (msb << 8) | lsb;
+-  z->zf = result == 0;
+-  z->mem_ptr = a + 1;
+-  return result;
++  const uint32_t diff = (uint32_t)a - b - (cy ? 1u : 0u);
++  const uint8_t res = (uint8_t)diff;
++  const uint32_t cbits = diff ^ a ^ b;
++  z->f = (uint8_t)(k_sz53[res] | Z80_NF | ((diff >> 8) & Z80_CF) | (cbits & Z80_HF) |
++                   (((cbits >> 5) ^ (cbits >> 6)) & Z80_PF));
++  return res;
+ }
+ 
+ // adds a word to HL
+ static inline void addhl(z80* const z, uint16_t val) {
+-  bool sf = z->sf;
+-  bool zf = z->zf;
+-  bool pf = z->pf;
+-  uint16_t result = addw(z, get_hl(z), val, 0);
+-  set_hl(z, result);
+-  z->sf = sf;
+-  z->zf = zf;
+-  z->pf = pf;
++  const uint16_t hl = get_hl(z);
++  const uint32_t sum = (uint32_t)hl + val;
++  const uint32_t cbits = sum ^ hl ^ val;
++  const uint16_t res = (uint16_t)sum;
++  set_hl(z, res);
++  z->f = (uint8_t)((z->f & (Z80_SF | Z80_ZF | Z80_PF)) |
++                   ((res >> 8) & (Z80_XF | Z80_YF)) |
++                   ((cbits >> 8) & Z80_HF) |
++                   ((sum >> 16) & Z80_CF));
+ }
+ 
+ // adds a word to IX or IY
+ static inline void addiz(z80* const z, uint16_t* reg, uint16_t val) {
+-  bool sf = z->sf;
+-  bool zf = z->zf;
+-  bool pf = z->pf;
+-  uint16_t result = addw(z, *reg, val, 0);
+-  *reg = result;
+-  z->sf = sf;
+-  z->zf = zf;
+-  z->pf = pf;
++  const uint16_t cur = *reg;
++  const uint32_t sum = (uint32_t)cur + val;
++  const uint32_t cbits = sum ^ cur ^ val;
++  const uint16_t res = (uint16_t)sum;
++  *reg = res;
++  z->f = (uint8_t)((z->f & (Z80_SF | Z80_ZF | Z80_PF)) |
++                   ((res >> 8) & (Z80_XF | Z80_YF)) |
++                   ((cbits >> 8) & Z80_HF) |
++                   ((sum >> 16) & Z80_CF));
+ }
+ 
+ // adds a word (+ carry) to HL
+ static inline void adchl(z80* const z, uint16_t val) {
+-  uint16_t result = addw(z, get_hl(z), val, z->cf);
+-  z->sf = result >> 15;
+-  z->zf = result == 0;
+-  set_hl(z, result);
++  const uint16_t hl = get_hl(z);
++  const uint32_t sum = (uint32_t)hl + val + (z->f & Z80_CF);
++  const uint32_t cbits = sum ^ hl ^ val;
++  const uint16_t res = (uint16_t)sum;
++  const uint8_t msb = (uint8_t)(res >> 8);
++  z->mem_ptr = (uint16_t)(hl + 1u);
++  set_hl(z, res);
++  z->f = (uint8_t)((k_sz53[msb] & ~Z80_ZF) |
++                   (res == 0u ? Z80_ZF : 0u) |
++                   ((sum >> 16) & Z80_CF) |
++                   ((cbits >> 8) & Z80_HF) |
++                   (((cbits >> 13) ^ (cbits >> 14)) & Z80_PF));
+ }
+ 
+ // substracts a word (+ carry) to HL
+ static inline void sbchl(z80* const z, uint16_t val) {
+-  const uint16_t result = subw(z, get_hl(z), val, z->cf);
+-  z->sf = result >> 15;
+-  z->zf = result == 0;
+-  set_hl(z, result);
++  const uint16_t hl = get_hl(z);
++  const uint32_t diff = (uint32_t)hl - val - (z->f & Z80_CF);
++  const uint32_t cbits = diff ^ hl ^ val;
++  const uint16_t res = (uint16_t)diff;
++  const uint8_t msb = (uint8_t)(res >> 8);
++  z->mem_ptr = (uint16_t)(hl + 1u);
++  set_hl(z, res);
++  z->f = (uint8_t)((k_sz53[msb] & ~Z80_ZF) |
++                   (res == 0u ? Z80_ZF : 0u) |
++                   Z80_NF |
++                   ((diff >> 16) & Z80_CF) |
++                   ((cbits >> 8) & Z80_HF) |
++                   (((cbits >> 13) ^ (cbits >> 14)) & Z80_PF));
+ }
+ 
+ // increments a byte value
+ static inline uint8_t inc(z80* const z, uint8_t a) {
+-  bool cf = z->cf;
+-  uint8_t result = addb(z, a, 1, 0);
+-  z->cf = cf;
+-  return result;
++  const uint8_t res = (uint8_t)(a + 1u);
++  z->f = (uint8_t)(k_sz53[res] | (z->f & Z80_CF) |
++                   ((res == 0x80u) ? Z80_PF : 0u) |
++                   (((res & 0x0Fu) == 0u) ? Z80_HF : 0u));
++  return res;
+ }
+ 
+ // decrements a byte value
+ static inline uint8_t dec(z80* const z, uint8_t a) {
+-  bool cf = z->cf;
+-  uint8_t result = subb(z, a, 1, 0);
+-  z->cf = cf;
+-  return result;
++  const uint8_t res = (uint8_t)(a - 1u);
++  z->f = (uint8_t)(k_sz53[res] | Z80_NF | (z->f & Z80_CF) |
++                   ((res == 0x7Fu) ? Z80_PF : 0u) |
++                   (((a & 0x0Fu) == 0u) ? Z80_HF : 0u));
++  return res;
+ }
+ 
+ // MARK: bitwise
+@@ -330,14 +334,7 @@ static inline uint8_t dec(z80* const z, uint8_t a) {
+ // result in register A
+ static inline void land(z80* const z, uint8_t val) {
+   const uint8_t result = z->a & val;
+-  z->sf = result >> 7;
+-  z->zf = result == 0;
+-  z->hf = 1;
+-  z->pf = parity(result);
+-  z->nf = 0;
+-  z->cf = 0;
+-  z->xf = GET_BIT(3, result);
+-  z->yf = GET_BIT(5, result);
++  z->f = (uint8_t)(k_sz53p[result] | Z80_HF);
+   z->a = result;
+ }
+ 
+@@ -345,14 +342,7 @@ static inline void land(z80* const z, uint8_t val) {
+ // result in register A
+ static inline void lxor(z80* const z, const uint8_t val) {
+   const uint8_t result = z->a ^ val;
+-  z->sf = result >> 7;
+-  z->zf = result == 0;
+-  z->hf = 0;
+-  z->pf = parity(result);
+-  z->nf = 0;
+-  z->cf = 0;
+-  z->xf = GET_BIT(3, result);
+-  z->yf = GET_BIT(5, result);
++  z->f = k_sz53p[result];
+   z->a = result;
+ }
+ 
+@@ -360,156 +350,96 @@ static inline void lxor(z80* const z, const uint8_t val) {
+ // result in register A
+ static inline void lor(z80* const z, const uint8_t val) {
+   const uint8_t result = z->a | val;
+-  z->sf = result >> 7;
+-  z->zf = result == 0;
+-  z->hf = 0;
+-  z->pf = parity(result);
+-  z->nf = 0;
+-  z->cf = 0;
+-  z->xf = GET_BIT(3, result);
+-  z->yf = GET_BIT(5, result);
++  z->f = k_sz53p[result];
+   z->a = result;
+ }
+ 
+ // compares a value with register A
+ static inline void cp(z80* const z, const uint8_t val) {
+-  subb(z, z->a, val, 0);
+-
+-  // the only difference between cp and sub is that
+-  // the xf/yf are taken from the value to be substracted,
+-  // not the result
+-  z->yf = GET_BIT(5, val);
+-  z->xf = GET_BIT(3, val);
++  const uint32_t diff = (uint32_t)z->a - val;
++  const uint8_t res = (uint8_t)diff;
++  const uint32_t cbits = diff ^ z->a ^ val;
++  z->f = (uint8_t)((k_sz53[res] & ~(Z80_XF | Z80_YF)) |
++                   (val & (Z80_XF | Z80_YF)) |
++                   Z80_NF |
++                   ((diff >> 8) & Z80_CF) |
++                   (cbits & Z80_HF) |
++                   (((cbits >> 5) ^ (cbits >> 6)) & Z80_PF));
+ }
+ 
+ // 0xCB opcodes
+ // rotate left with carry
+ static inline uint8_t cb_rlc(z80* const z, uint8_t val) {
+-  const bool old = val >> 7;
+-  val = (val << 1) | old;
+-  z->sf = val >> 7;
+-  z->zf = val == 0;
+-  z->pf = parity(val);
+-  z->nf = 0;
+-  z->hf = 0;
+-  z->cf = old;
+-  z->xf = GET_BIT(3, val);
+-  z->yf = GET_BIT(5, val);
++  const uint8_t old = val >> 7;
++  val = (uint8_t)((val << 1) | old);
++  z->f = (uint8_t)(k_sz53p[val] | old);
+   return val;
+ }
+ 
+ // rotate right with carry
+ static inline uint8_t cb_rrc(z80* const z, uint8_t val) {
+-  const bool old = val & 1;
+-  val = (val >> 1) | (old << 7);
+-  z->sf = val >> 7;
+-  z->zf = val == 0;
+-  z->nf = 0;
+-  z->hf = 0;
+-  z->cf = old;
+-  z->pf = parity(val);
+-  z->xf = GET_BIT(3, val);
+-  z->yf = GET_BIT(5, val);
++  const uint8_t old = val & 1u;
++  val = (uint8_t)((val >> 1) | (old << 7));
++  z->f = (uint8_t)(k_sz53p[val] | old);
+   return val;
+ }
+ 
+ // rotate left (simple)
+ static inline uint8_t cb_rl(z80* const z, uint8_t val) {
+-  const bool cf = z->cf;
+-  z->cf = val >> 7;
+-  val = (val << 1) | cf;
+-  z->sf = val >> 7;
+-  z->zf = val == 0;
+-  z->nf = 0;
+-  z->hf = 0;
+-  z->pf = parity(val);
+-  z->xf = GET_BIT(3, val);
+-  z->yf = GET_BIT(5, val);
++  const uint8_t cf = z->f & Z80_CF;
++  const uint8_t new_c = val >> 7;
++  val = (uint8_t)((val << 1) | cf);
++  z->f = (uint8_t)(k_sz53p[val] | new_c);
+   return val;
+ }
+ 
+ // rotate right (simple)
+ static inline uint8_t cb_rr(z80* const z, uint8_t val) {
+-  const bool c = z->cf;
+-  z->cf = val & 1;
+-  val = (val >> 1) | (c << 7);
+-  z->sf = val >> 7;
+-  z->zf = val == 0;
+-  z->nf = 0;
+-  z->hf = 0;
+-  z->pf = parity(val);
+-  z->xf = GET_BIT(3, val);
+-  z->yf = GET_BIT(5, val);
++  const uint8_t c = z->f & Z80_CF;
++  const uint8_t new_c = val & 1u;
++  val = (uint8_t)((val >> 1) | (c << 7));
++  z->f = (uint8_t)(k_sz53p[val] | new_c);
+   return val;
+ }
+ 
+ // shift left preserving sign
+ static inline uint8_t cb_sla(z80* const z, uint8_t val) {
+-  z->cf = val >> 7;
++  const uint8_t new_c = val >> 7;
+   val <<= 1;
+-  z->sf = val >> 7;
+-  z->zf = val == 0;
+-  z->nf = 0;
+-  z->hf = 0;
+-  z->pf = parity(val);
+-  z->xf = GET_BIT(3, val);
+-  z->yf = GET_BIT(5, val);
++  z->f = (uint8_t)(k_sz53p[val] | new_c);
+   return val;
+ }
+ 
+ // SLL (exactly like SLA, but sets the first bit to 1)
+ static inline uint8_t cb_sll(z80* const z, uint8_t val) {
+-  z->cf = val >> 7;
+-  val <<= 1;
+-  val |= 1;
+-  z->sf = val >> 7;
+-  z->zf = val == 0;
+-  z->nf = 0;
+-  z->hf = 0;
+-  z->pf = parity(val);
+-  z->xf = GET_BIT(3, val);
+-  z->yf = GET_BIT(5, val);
++  const uint8_t new_c = val >> 7;
++  val = (uint8_t)((val << 1) | 1u);
++  z->f = (uint8_t)(k_sz53p[val] | new_c);
+   return val;
+ }
+ 
+ // shift right preserving sign
+ static inline uint8_t cb_sra(z80* const z, uint8_t val) {
+-  z->cf = val & 1;
+-  val = (val >> 1) | (val & 0x80); // 0b10000000
+-  z->sf = val >> 7;
+-  z->zf = val == 0;
+-  z->nf = 0;
+-  z->hf = 0;
+-  z->pf = parity(val);
+-  z->xf = GET_BIT(3, val);
+-  z->yf = GET_BIT(5, val);
++  const uint8_t new_c = val & 1u;
++  val = (uint8_t)((val >> 1) | (val & 0x80u));
++  z->f = (uint8_t)(k_sz53p[val] | new_c);
+   return val;
+ }
+ 
+ // shift register right
+ static inline uint8_t cb_srl(z80* const z, uint8_t val) {
+-  z->cf = val & 1;
++  const uint8_t new_c = val & 1u;
+   val >>= 1;
+-  z->sf = val >> 7;
+-  z->zf = val == 0;
+-  z->nf = 0;
+-  z->hf = 0;
+-  z->pf = parity(val);
+-  z->xf = GET_BIT(3, val);
+-  z->yf = GET_BIT(5, val);
++  z->f = (uint8_t)(k_sz53p[val] | new_c);
+   return val;
+ }
+ 
+ // tests bit "n" from a byte
+ static inline uint8_t cb_bit(z80* const z, uint8_t val, uint8_t n) {
+-  const uint8_t result = val & (1 << n);
+-  z->sf = result >> 7;
+-  z->zf = result == 0;
+-  z->yf = GET_BIT(5, val);
+-  z->hf = 1;
+-  z->xf = GET_BIT(3, val);
+-  z->pf = z->zf;
+-  z->nf = 0;
++  const uint8_t result = val & (uint8_t)(1u << n);
++  z->f = (uint8_t)((z->f & Z80_CF) | Z80_HF |
++                   (val & (Z80_XF | Z80_YF)) |
++                   (result ? (result & Z80_SF) : (Z80_ZF | Z80_PF)));
+   return result;
+ }
+ 
+@@ -520,19 +450,15 @@ static inline void ldi(z80* const z) {
+ 
+   wb(z, de, val);
+ 
+-  set_hl(z, get_hl(z) + 1);
+-  set_de(z, get_de(z) + 1);
+-  set_bc(z, get_bc(z) - 1);
+-
+-  // see https://wikiti.brandonw.net/index.php?title=Z80_Instruction_Set
+-  // for the calculation of xf/yf on LDI
+-  const uint8_t result = val + z->a;
+-  z->xf = GET_BIT(3, result);
+-  z->yf = GET_BIT(1, result);
++  set_hl(z, (uint16_t)(hl + 1u));
++  set_de(z, (uint16_t)(de + 1u));
++  set_bc(z, (uint16_t)(get_bc(z) - 1u));
+ 
+-  z->nf = 0;
+-  z->hf = 0;
+-  z->pf = get_bc(z) > 0;
++  const uint8_t result = (uint8_t)(val + z->a);
++  z->f = (uint8_t)((z->f & (Z80_SF | Z80_ZF | Z80_CF)) |
++                   (result & Z80_XF) |
++                   ((result & 0x02u) << 4) |
++                   (get_bc(z) ? Z80_PF : 0u));
+ }
+ 
+ static inline void ldd(z80* const z) {
+@@ -543,14 +469,16 @@ static inline void ldd(z80* const z) {
+ }
+ 
+ static inline void cpi(z80* const z) {
+-  bool cf = z->cf;
++  const uint8_t cf = z->f & Z80_CF;
+   const uint8_t result = subb(z, z->a, rb(z, get_hl(z)), 0);
++  const uint8_t hf = (z->f & Z80_HF) ? 1u : 0u;
++  const uint8_t adj = (uint8_t)(result - hf);
+   set_hl(z, get_hl(z) + 1);
+   set_bc(z, get_bc(z) - 1);
+-  z->xf = GET_BIT(3, result - z->hf);
+-  z->yf = GET_BIT(1, result - z->hf);
+-  z->pf = get_bc(z) != 0;
+-  z->cf = cf;
++  z->f = (uint8_t)((z->f & (Z80_SF | Z80_ZF | Z80_HF | Z80_NF)) | cf |
++                   (adj & Z80_XF) |
++                   ((adj & 0x02u) << 4) |
++                   (get_bc(z) ? Z80_PF : 0u));
+   z->mem_ptr += 1;
+ }
+ 
+@@ -561,37 +489,33 @@ static inline void cpd(z80* const z) {
+   z->mem_ptr -= 2;
+ }
+ 
+-static void in_r_c(z80* const z, uint8_t* r) {
+-  *r = z->port_in(z, z->c);
+-  z->zf = *r == 0;
+-  z->sf = *r >> 7;
+-  z->pf = parity(*r);
+-  z->nf = 0;
+-  z->hf = 0;
++static inline void in_r_c(z80* const z, uint8_t* r) {
++  const uint8_t v = z->port_in(z, z->c);
++  *r = v;
++  z->f = (uint8_t)((z->f & (Z80_CF | Z80_XF | Z80_YF)) |
++                   (k_sz53p[v] & ~(Z80_XF | Z80_YF)));
+ }
+ 
+-static void ini(z80* const z) {
++static inline void ini(z80* const z) {
+   uint8_t val = z->port_in(z, z->c);
+   wb(z, get_hl(z), val);
+   set_hl(z, get_hl(z) + 1);
+   z->b -= 1;
+-  z->zf = z->b == 0;
+-  z->nf = 1;
++  z->f = (uint8_t)((z->f & ~Z80_ZF) | Z80_NF | (z->b == 0u ? Z80_ZF : 0u));
+   z->mem_ptr = get_bc(z) + 1;
+ }
+ 
+-static void ind(z80* const z) {
++static inline void ind(z80* const z) {
+   ini(z);
+   set_hl(z, get_hl(z) - 2);
+   z->mem_ptr = get_bc(z) - 2;
+ }
+ 
+-static void outi(z80* const z) {
++static inline void outi(z80* const z) {
+   z->port_out(z, z->c, rb(z, get_hl(z)));
+   set_hl(z, get_hl(z) + 1);
+   z->b -= 1;
+-  z->zf = z->b == 0;
+-  z->nf = 1;
++  z->f = (uint8_t)((z->f & ~Z80_ZF) | Z80_NF | (z->b == 0u ? Z80_ZF : 0u));
+   z->mem_ptr = get_bc(z) + 1;
+ }
+ 
+@@ -602,39 +526,76 @@ static void outd(z80* const z) {
+ }
+ 
+ static void daa(z80* const z) {
+-  // "When this instruction is executed, the A register is BCD corrected
+-  // using the  contents of the flags. The exact process is the following:
+-  // if the least significant four bits of A contain a non-BCD digit
+-  // (i. e. it is greater than 9) or the H flag is set, then $06 is
+-  // added to the register. Then the four most significant bits are
+-  // checked. If this more significant digit also happens to be greater
+-  // than 9 or the C flag is set, then $60 is added."
+-  // > http://z80-heaven.wikidot.com/instructions-set:daa
+   uint8_t correction = 0;
++  const uint8_t old_a = z->a;
++  uint8_t cf = z->f & Z80_CF;
++  uint8_t hf = z->f & Z80_HF;
++  const uint8_t nf = z->f & Z80_NF;
+ 
+-  if ((z->a & 0x0F) > 0x09 || z->hf) {
+-    correction += 0x06;
++  if ((old_a & 0x0Fu) > 0x09u || hf) {
++    correction += 0x06u;
+   }
+ 
+-  if (z->a > 0x99 || z->cf) {
+-    correction += 0x60;
+-    z->cf = 1;
++  if (old_a > 0x99u || cf) {
++    correction += 0x60u;
++    cf = Z80_CF;
+   }
+ 
+-  const bool substraction = z->nf;
+-  if (substraction) {
+-    z->hf = z->hf && (z->a & 0x0F) < 0x06;
+-    z->a -= correction;
++  if (nf) {
++    hf = (hf && (old_a & 0x0Fu) < 0x06u) ? Z80_HF : 0u;
++    z->a = (uint8_t)(old_a - correction);
+   } else {
+-    z->hf = (z->a & 0x0F) > 0x09;
+-    z->a += correction;
++    hf = ((old_a & 0x0Fu) > 0x09u) ? Z80_HF : 0u;
++    z->a = (uint8_t)(old_a + correction);
+   }
+ 
+-  z->sf = z->a >> 7;
+-  z->zf = z->a == 0;
+-  z->pf = parity(z->a);
+-  z->xf = GET_BIT(3, z->a);
+-  z->yf = GET_BIT(5, z->a);
++  z->f = (uint8_t)(k_sz53p[z->a] | cf | nf | hf);
++}
++
++static inline void rlca_op(z80* const z) {
++  const uint8_t c = z->a >> 7;
++  z->a = (uint8_t)((z->a << 1) | c);
++  z->f = (uint8_t)((z->f & (Z80_SF | Z80_ZF | Z80_PF)) |
++                   (z->a & (Z80_XF | Z80_YF)) | c);
++}
++
++static inline void rrca_op(z80* const z) {
++  const uint8_t c = z->a & 1u;
++  z->a = (uint8_t)((z->a >> 1) | (c << 7));
++  z->f = (uint8_t)((z->f & (Z80_SF | Z80_ZF | Z80_PF)) |
++                   (z->a & (Z80_XF | Z80_YF)) | c);
++}
++
++static inline void rla_op(z80* const z) {
++  const uint8_t c = z->a >> 7;
++  z->a = (uint8_t)((z->a << 1) | (z->f & Z80_CF));
++  z->f = (uint8_t)((z->f & (Z80_SF | Z80_ZF | Z80_PF)) |
++                   (z->a & (Z80_XF | Z80_YF)) | c);
++}
++
++static inline void rra_op(z80* const z) {
++  const uint8_t c = z->a & 1u;
++  z->a = (uint8_t)((z->a >> 1) | ((z->f & Z80_CF) << 7));
++  z->f = (uint8_t)((z->f & (Z80_SF | Z80_ZF | Z80_PF)) |
++                   (z->a & (Z80_XF | Z80_YF)) | c);
++}
++
++static inline void cpl_op(z80* const z) {
++  z->a = (uint8_t)~z->a;
++  z->f = (uint8_t)((z->f & (Z80_SF | Z80_ZF | Z80_PF | Z80_CF)) |
++                   (z->a & (Z80_XF | Z80_YF)) | Z80_HF | Z80_NF);
++}
++
++static inline void scf_op(z80* const z) {
++  z->f = (uint8_t)((z->f & (Z80_SF | Z80_ZF | Z80_PF)) |
++                   (z->a & (Z80_XF | Z80_YF)) | Z80_CF);
++}
++
++static inline void ccf_op(z80* const z) {
++  const uint8_t oldc = z->f & Z80_CF;
++  z->f = (uint8_t)((z->f & (Z80_SF | Z80_ZF | Z80_PF)) |
++                   (z->a & (Z80_XF | Z80_YF)) |
++                   (oldc ? Z80_HF : Z80_CF));
+ }
+ 
+ static inline uint16_t displace(
+@@ -708,6 +669,8 @@ void z80_init(z80* const z) {
+   z->port_in = NULL;
+   z->port_out = NULL;
+   z->userdata = NULL;
++  z->read_page = NULL;
++  z->ram_2k = NULL;
+ 
+   z->cyc = 0;
+ 
+@@ -739,14 +702,7 @@ void z80_init(z80* const z) {
+   z->i = 0;
+   z->r = 0;
+ 
+-  z->sf = 1;
+-  z->zf = 1;
+-  z->yf = 1;
+-  z->hf = 1;
+-  z->xf = 1;
+-  z->pf = 1;
+-  z->nf = 1;
+-  z->cf = 1;
++  z->f = 0xFFu;
+ 
+   z->iff_delay = 0;
+   z->interrupt_mode = 0;
+@@ -756,6 +712,12 @@ void z80_init(z80* const z) {
+   z->int_pending = 0;
+   z->nmi_pending = 0;
+   z->int_data = 0;
++  z->run_stop_cyc = 0;
++  z->recomp_run = NULL;
++}
++
++void z80_process_interrupts(z80* const z) {
++  process_interrupts(z);
+ }
+ 
+ // executes the next instruction in memory + handles interrupts
+@@ -770,6 +732,93 @@ void z80_step(z80* const z) {
+   process_interrupts(z);
+ }
+ 
++bool ng_z80_interp_mode = false;
++
++#ifdef Z80_MSLUG_RECOMP_INC
++void mslug_z80_recomp_run(z80* const z);
++#endif
++
++void z80_run(z80* const z) {
++  if (z->recomp_run) {
++    z->recomp_run(z);
++    if ((long)(z->run_stop_cyc - z->cyc) <= 0) {
++      return;
++    }
++  }
++#ifdef Z80_MSLUG_RECOMP_INC
++  if (!ng_z80_interp_mode) {
++    while ((long)(z->run_stop_cyc - z->cyc) > 0) {
++      if (z->halted) {
++        if (!z->iff_delay && !z->nmi_pending && !(z->iff1 && z->int_pending)) {
++          long rem = (long)(z->run_stop_cyc - z->cyc);
++          unsigned long iters = (unsigned long)((rem + 3L) >> 2);
++          z->cyc += iters * 4ul;
++          z->r = (uint8_t)((z->r & 0x80u) | ((z->r + (uint8_t)iters) & 0x7Fu));
++          return;
++        }
++        exec_opcode(z, 0x00);
++      } else {
++        if (!z->iff_delay && !z->nmi_pending && !(z->iff1 && z->int_pending)) {
++          mslug_z80_recomp_run(z);
++          if (!z->iff_delay && (z->nmi_pending || (z->iff1 && z->int_pending))) {
++            process_interrupts(z);
++            if ((long)(z->run_stop_cyc - z->cyc) <= 0) {
++              return;
++            }
++            continue;
++          }
++          if ((long)(z->run_stop_cyc - z->cyc) <= 0) {
++            return;
++          }
++          if (z->halted) {
++            continue;
++          }
++        }
++        const uint8_t opcode = nextb(z);
++        exec_opcode(z, opcode);
++      }
++      process_interrupts(z);
++    }
++    return;
++  }
++#endif
++  const uint8_t* const page0 = z->read_page ? z->read_page[0] : NULL;
++  const bool spin_rom_ok =
++      page0 != NULL && z->ram_2k != NULL &&
++      page0[0x1E5B] == 0x7Eu && page0[0x1E5C] == 0xA7u &&
++      page0[0x1E5D] == 0xCAu && page0[0x1E5E] == 0x5Bu &&
++      page0[0x1E5F] == 0x1Eu;
++  while ((long)(z->run_stop_cyc - z->cyc) > 0) {
++    if (z->halted) {
++      if (!z->iff_delay && !z->nmi_pending && !(z->iff1 && z->int_pending)) {
++        long rem = (long)(z->run_stop_cyc - z->cyc);
++        unsigned long iters = (unsigned long)((rem + 3L) >> 2);
++        z->cyc += iters * 4ul;
++        z->r = (uint8_t)((z->r & 0x80u) | ((z->r + (uint8_t)iters) & 0x7Fu));
++        return;
++      }
++      exec_opcode(z, 0x00);
++    } else {
++      if (spin_rom_ok && z->pc == 0x1E5Bu && (z->h & 0xF8u) == 0xF8u &&
++          z->iff_delay == 0 && !z->nmi_pending && !(z->iff1 && z->int_pending)) {
++        uint16_t hl_off = (uint16_t)(((uint16_t)(z->h & 0x07u) << 8) | z->l);
++        if (z->ram_2k[hl_off] == 0u) {
++          long rem = (long)(z->run_stop_cyc - z->cyc);
++          if (rem > 21L) {
++            unsigned long iters = (unsigned long)((rem - 1L) / 21L);
++            z->cyc += iters * 21ul;
++            z->r = (uint8_t)((z->r & 0x80u) |
++                             ((z->r + (uint8_t)(iters * 3ul)) & 0x7Fu));
++          }
++        }
++      }
++      const uint8_t opcode = nextb(z);
++      exec_opcode(z, opcode);
++    }
++    process_interrupts(z);
++  }
++}
++
+ // outputs to stdout a debug trace of the emulator
+ void z80_debug_output(z80* const z) {
+   printf("PC: %04X, AF: %04X, BC: %04X, DE: %04X, HL: %04X, SP: %04X, "
+@@ -951,15 +1000,15 @@ void exec_opcode(z80* const z, uint8_t opcode) {
+   case 0x86: z->a = addb(z, z->a, rb(z, get_hl(z)), 0); break; // add a,(hl)
+   case 0xC6: z->a = addb(z, z->a, nextb(z), 0); break; // add a,*
+ 
+-  case 0x8F: z->a = addb(z, z->a, z->a, z->cf); break; // adc a,a
+-  case 0x88: z->a = addb(z, z->a, z->b, z->cf); break; // adc a,b
+-  case 0x89: z->a = addb(z, z->a, z->c, z->cf); break; // adc a,c
+-  case 0x8A: z->a = addb(z, z->a, z->d, z->cf); break; // adc a,d
+-  case 0x8B: z->a = addb(z, z->a, z->e, z->cf); break; // adc a,e
+-  case 0x8C: z->a = addb(z, z->a, z->h, z->cf); break; // adc a,h
+-  case 0x8D: z->a = addb(z, z->a, z->l, z->cf); break; // adc a,l
+-  case 0x8E: z->a = addb(z, z->a, rb(z, get_hl(z)), z->cf); break; // adc a,(hl)
+-  case 0xCE: z->a = addb(z, z->a, nextb(z), z->cf); break; // adc a,*
++  case 0x8F: z->a = addb(z, z->a, z->a, (z->f & Z80_CF) != 0); break; // adc a,a
++  case 0x88: z->a = addb(z, z->a, z->b, (z->f & Z80_CF) != 0); break; // adc a,b
++  case 0x89: z->a = addb(z, z->a, z->c, (z->f & Z80_CF) != 0); break; // adc a,c
++  case 0x8A: z->a = addb(z, z->a, z->d, (z->f & Z80_CF) != 0); break; // adc a,d
++  case 0x8B: z->a = addb(z, z->a, z->e, (z->f & Z80_CF) != 0); break; // adc a,e
++  case 0x8C: z->a = addb(z, z->a, z->h, (z->f & Z80_CF) != 0); break; // adc a,h
++  case 0x8D: z->a = addb(z, z->a, z->l, (z->f & Z80_CF) != 0); break; // adc a,l
++  case 0x8E: z->a = addb(z, z->a, rb(z, get_hl(z)), (z->f & Z80_CF) != 0); break; // adc a,(hl)
++  case 0xCE: z->a = addb(z, z->a, nextb(z), (z->f & Z80_CF) != 0); break; // adc a,*
+ 
+   case 0x97: z->a = subb(z, z->a, z->a, 0); break; // sub a,a
+   case 0x90: z->a = subb(z, z->a, z->b, 0); break; // sub a,b
+@@ -971,15 +1020,15 @@ void exec_opcode(z80* const z, uint8_t opcode) {
+   case 0x96: z->a = subb(z, z->a, rb(z, get_hl(z)), 0); break; // sub a,(hl)
+   case 0xD6: z->a = subb(z, z->a, nextb(z), 0); break; // sub a,*
+ 
+-  case 0x9F: z->a = subb(z, z->a, z->a, z->cf); break; // sbc a,a
+-  case 0x98: z->a = subb(z, z->a, z->b, z->cf); break; // sbc a,b
+-  case 0x99: z->a = subb(z, z->a, z->c, z->cf); break; // sbc a,c
+-  case 0x9A: z->a = subb(z, z->a, z->d, z->cf); break; // sbc a,d
+-  case 0x9B: z->a = subb(z, z->a, z->e, z->cf); break; // sbc a,e
+-  case 0x9C: z->a = subb(z, z->a, z->h, z->cf); break; // sbc a,h
+-  case 0x9D: z->a = subb(z, z->a, z->l, z->cf); break; // sbc a,l
+-  case 0x9E: z->a = subb(z, z->a, rb(z, get_hl(z)), z->cf); break; // sbc a,(hl)
+-  case 0xDE: z->a = subb(z, z->a, nextb(z), z->cf); break; // sbc a,*
++  case 0x9F: z->a = subb(z, z->a, z->a, (z->f & Z80_CF) != 0); break; // sbc a,a
++  case 0x98: z->a = subb(z, z->a, z->b, (z->f & Z80_CF) != 0); break; // sbc a,b
++  case 0x99: z->a = subb(z, z->a, z->c, (z->f & Z80_CF) != 0); break; // sbc a,c
++  case 0x9A: z->a = subb(z, z->a, z->d, (z->f & Z80_CF) != 0); break; // sbc a,d
++  case 0x9B: z->a = subb(z, z->a, z->e, (z->f & Z80_CF) != 0); break; // sbc a,e
++  case 0x9C: z->a = subb(z, z->a, z->h, (z->f & Z80_CF) != 0); break; // sbc a,h
++  case 0x9D: z->a = subb(z, z->a, z->l, (z->f & Z80_CF) != 0); break; // sbc a,l
++  case 0x9E: z->a = subb(z, z->a, rb(z, get_hl(z)), (z->f & Z80_CF) != 0); break; // sbc a,(hl)
++  case 0xDE: z->a = subb(z, z->a, nextb(z), (z->f & Z80_CF) != 0); break; // sbc a,*
+ 
+   case 0x09: addhl(z, get_bc(z)); break; // add hl,bc
+   case 0x19: addhl(z, get_de(z)); break; // add hl,de
+@@ -1030,67 +1079,13 @@ void exec_opcode(z80* const z, uint8_t opcode) {
+ 
+   case 0x27: daa(z); break; // daa
+ 
+-  case 0x2F:
+-    z->a = ~z->a;
+-    z->nf = 1;
+-    z->hf = 1;
+-    z->xf = GET_BIT(3, z->a);
+-    z->yf = GET_BIT(5, z->a);
+-    break; // cpl
+-
+-  case 0x37:
+-    z->cf = 1;
+-    z->nf = 0;
+-    z->hf = 0;
+-    z->xf = GET_BIT(3, z->a);
+-    z->yf = GET_BIT(5, z->a);
+-    break; // scf
+-
+-  case 0x3F:
+-    z->hf = z->cf;
+-    z->cf = !z->cf;
+-    z->nf = 0;
+-    z->xf = GET_BIT(3, z->a);
+-    z->yf = GET_BIT(5, z->a);
+-    break; // ccf
+-
+-  case 0x07: {
+-    z->cf = z->a >> 7;
+-    z->a = (z->a << 1) | z->cf;
+-    z->nf = 0;
+-    z->hf = 0;
+-    z->xf = GET_BIT(3, z->a);
+-    z->yf = GET_BIT(5, z->a);
+-  } break; // rlca (rotate left)
+-
+-  case 0x0F: {
+-    z->cf = z->a & 1;
+-    z->a = (z->a >> 1) | (z->cf << 7);
+-    z->nf = 0;
+-    z->hf = 0;
+-    z->xf = GET_BIT(3, z->a);
+-    z->yf = GET_BIT(5, z->a);
+-  } break; // rrca (rotate right)
+-
+-  case 0x17: {
+-    const bool cy = z->cf;
+-    z->cf = z->a >> 7;
+-    z->a = (z->a << 1) | cy;
+-    z->nf = 0;
+-    z->hf = 0;
+-    z->xf = GET_BIT(3, z->a);
+-    z->yf = GET_BIT(5, z->a);
+-  } break; // rla
+-
+-  case 0x1F: {
+-    const bool cy = z->cf;
+-    z->cf = z->a & 1;
+-    z->a = (z->a >> 1) | (cy << 7);
+-    z->nf = 0;
+-    z->hf = 0;
+-    z->xf = GET_BIT(3, z->a);
+-    z->yf = GET_BIT(5, z->a);
+-  } break; // rra
++  case 0x2F: cpl_op(z); break; // cpl
++  case 0x37: scf_op(z); break; // scf
++  case 0x3F: ccf_op(z); break; // ccf
++  case 0x07: rlca_op(z); break; // rlca (rotate left)
++  case 0x0F: rrca_op(z); break; // rrca (rotate right)
++  case 0x17: rla_op(z); break; // rla
++  case 0x1F: rra_op(z); break; // rra
+ 
+   case 0xA7: land(z, z->a); break; // and a
+   case 0xA0: land(z, z->b); break; // and b
+@@ -1133,43 +1128,43 @@ void exec_opcode(z80* const z, uint8_t opcode) {
+   case 0xFE: cp(z, nextb(z)); break; // cp *
+ 
+   case 0xC3: jump(z, nextw(z)); break; // jm **
+-  case 0xC2: cond_jump(z, z->zf == 0); break; // jp nz, **
+-  case 0xCA: cond_jump(z, z->zf == 1); break; // jp z, **
+-  case 0xD2: cond_jump(z, z->cf == 0); break; // jp nc, **
+-  case 0xDA: cond_jump(z, z->cf == 1); break; // jp c, **
+-  case 0xE2: cond_jump(z, z->pf == 0); break; // jp po, **
+-  case 0xEA: cond_jump(z, z->pf == 1); break; // jp pe, **
+-  case 0xF2: cond_jump(z, z->sf == 0); break; // jp p, **
+-  case 0xFA: cond_jump(z, z->sf == 1); break; // jp m, **
++  case 0xC2: cond_jump(z, !(z->f & Z80_ZF)); break; // jp nz, **
++  case 0xCA: cond_jump(z, (z->f & Z80_ZF) != 0); break; // jp z, **
++  case 0xD2: cond_jump(z, !(z->f & Z80_CF)); break; // jp nc, **
++  case 0xDA: cond_jump(z, (z->f & Z80_CF) != 0); break; // jp c, **
++  case 0xE2: cond_jump(z, !(z->f & Z80_PF)); break; // jp po, **
++  case 0xEA: cond_jump(z, (z->f & Z80_PF) != 0); break; // jp pe, **
++  case 0xF2: cond_jump(z, !(z->f & Z80_SF)); break; // jp p, **
++  case 0xFA: cond_jump(z, (z->f & Z80_SF) != 0); break; // jp m, **
+ 
+   case 0x10: cond_jr(z, --z->b != 0); break; // djnz *
+   case 0x18: z->pc += (int8_t) nextb(z); break; // jr *
+-  case 0x20: cond_jr(z, z->zf == 0); break; // jr nz, *
+-  case 0x28: cond_jr(z, z->zf == 1); break; // jr z, *
+-  case 0x30: cond_jr(z, z->cf == 0); break; // jr nc, *
+-  case 0x38: cond_jr(z, z->cf == 1); break; // jr c, *
++  case 0x20: cond_jr(z, !(z->f & Z80_ZF)); break; // jr nz, *
++  case 0x28: cond_jr(z, (z->f & Z80_ZF) != 0); break; // jr z, *
++  case 0x30: cond_jr(z, !(z->f & Z80_CF)); break; // jr nc, *
++  case 0x38: cond_jr(z, (z->f & Z80_CF) != 0); break; // jr c, *
+ 
+   case 0xE9: z->pc = get_hl(z); break; // jp (hl)
+   case 0xCD: call(z, nextw(z)); break; // call
+ 
+-  case 0xC4: cond_call(z, z->zf == 0); break; // cnz
+-  case 0xCC: cond_call(z, z->zf == 1); break; // cz
+-  case 0xD4: cond_call(z, z->cf == 0); break; // cnc
+-  case 0xDC: cond_call(z, z->cf == 1); break; // cc
+-  case 0xE4: cond_call(z, z->pf == 0); break; // cpo
+-  case 0xEC: cond_call(z, z->pf == 1); break; // cpe
+-  case 0xF4: cond_call(z, z->sf == 0); break; // cp
+-  case 0xFC: cond_call(z, z->sf == 1); break; // cm
++  case 0xC4: cond_call(z, !(z->f & Z80_ZF)); break; // cnz
++  case 0xCC: cond_call(z, (z->f & Z80_ZF) != 0); break; // cz
++  case 0xD4: cond_call(z, !(z->f & Z80_CF)); break; // cnc
++  case 0xDC: cond_call(z, (z->f & Z80_CF) != 0); break; // cc
++  case 0xE4: cond_call(z, !(z->f & Z80_PF)); break; // cpo
++  case 0xEC: cond_call(z, (z->f & Z80_PF) != 0); break; // cpe
++  case 0xF4: cond_call(z, !(z->f & Z80_SF)); break; // cp
++  case 0xFC: cond_call(z, (z->f & Z80_SF) != 0); break; // cm
+ 
+   case 0xC9: ret(z); break; // ret
+-  case 0xC0: cond_ret(z, z->zf == 0); break; // ret nz
+-  case 0xC8: cond_ret(z, z->zf == 1); break; // ret z
+-  case 0xD0: cond_ret(z, z->cf == 0); break; // ret nc
+-  case 0xD8: cond_ret(z, z->cf == 1); break; // ret c
+-  case 0xE0: cond_ret(z, z->pf == 0); break; // ret po
+-  case 0xE8: cond_ret(z, z->pf == 1); break; // ret pe
+-  case 0xF0: cond_ret(z, z->sf == 0); break; // ret p
+-  case 0xF8: cond_ret(z, z->sf == 1); break; // ret m
++  case 0xC0: cond_ret(z, !(z->f & Z80_ZF)); break; // ret nz
++  case 0xC8: cond_ret(z, (z->f & Z80_ZF) != 0); break; // ret z
++  case 0xD0: cond_ret(z, !(z->f & Z80_CF)); break; // ret nc
++  case 0xD8: cond_ret(z, (z->f & Z80_CF) != 0); break; // ret c
++  case 0xE0: cond_ret(z, !(z->f & Z80_PF)); break; // ret po
++  case 0xE8: cond_ret(z, (z->f & Z80_PF) != 0); break; // ret pe
++  case 0xF0: cond_ret(z, !(z->f & Z80_SF)); break; // ret p
++  case 0xF8: cond_ret(z, (z->f & Z80_SF) != 0); break; // ret m
+ 
+   case 0xC7: call(z, 0x00); break; // rst 0
+   case 0xCF: call(z, 0x08); break; // rst 1
+@@ -1266,18 +1261,18 @@ void exec_opcode_ddfd(z80* const z, uint8_t opcode, uint16_t* const iz) {
+ 
+   case 0x84: z->a = addb(z, z->a, IZH, 0); break; // add a,izh
+   case 0x85: z->a = addb(z, z->a, *iz & 0xFF, 0); break; // add a,izl
+-  case 0x8C: z->a = addb(z, z->a, IZH, z->cf); break; // adc a,izh
+-  case 0x8D: z->a = addb(z, z->a, *iz & 0xFF, z->cf); break; // adc a,izl
++  case 0x8C: z->a = addb(z, z->a, IZH, (z->f & Z80_CF) != 0); break; // adc a,izh
++  case 0x8D: z->a = addb(z, z->a, *iz & 0xFF, (z->f & Z80_CF) != 0); break; // adc a,izl
+ 
+   case 0x86: z->a = addb(z, z->a, rb(z, IZD), 0); break; // add a,(iz+*)
+-  case 0x8E: z->a = addb(z, z->a, rb(z, IZD), z->cf); break; // adc a,(iz+*)
++  case 0x8E: z->a = addb(z, z->a, rb(z, IZD), (z->f & Z80_CF) != 0); break; // adc a,(iz+*)
+   case 0x96: z->a = subb(z, z->a, rb(z, IZD), 0); break; // sub (iz+*)
+-  case 0x9E: z->a = subb(z, z->a, rb(z, IZD), z->cf); break; // sbc (iz+*)
++  case 0x9E: z->a = subb(z, z->a, rb(z, IZD), (z->f & Z80_CF) != 0); break; // sbc (iz+*)
+ 
+   case 0x94: z->a = subb(z, z->a, IZH, 0); break; // sub izh
+   case 0x95: z->a = subb(z, z->a, *iz & 0xFF, 0); break; // sub izl
+-  case 0x9C: z->a = subb(z, z->a, IZH, z->cf); break; // sbc izh
+-  case 0x9D: z->a = subb(z, z->a, *iz & 0xFF, z->cf); break; // sbc izl
++  case 0x9C: z->a = subb(z, z->a, IZH, (z->f & Z80_CF) != 0); break; // sbc izh
++  case 0x9D: z->a = subb(z, z->a, *iz & 0xFF, (z->f & Z80_CF) != 0); break; // sbc izl
+ 
+   case 0xA6: land(z, rb(z, IZD)); break; // and (iz+*)
+   case 0xA4: land(z, IZH); break; // and izh
+@@ -1440,8 +1435,8 @@ void exec_opcode_cb(z80* const z, uint8_t opcode) {
+ 
+     // in bit (hl), x/y flags are handled differently:
+     if (z_ == 6) {
+-      z->yf = GET_BIT(5, z->mem_ptr >> 8);
+-      z->xf = GET_BIT(3, z->mem_ptr >> 8);
++      z->f = (uint8_t)((z->f & ~(Z80_XF | Z80_YF)) |
++                       ((z->mem_ptr >> 8) & (Z80_XF | Z80_YF)));
+       z->cyc += 4;
+     }
+   } break;
+@@ -1484,8 +1479,8 @@ void exec_opcode_dcb(z80* const z, uint8_t opcode, uint16_t addr) {
+   } break;
+   case 1: {
+     result = cb_bit(z, val, y_);
+-    z->yf = GET_BIT(5, addr >> 8);
+-    z->xf = GET_BIT(3, addr >> 8);
++    z->f = (uint8_t)((z->f & ~(Z80_XF | Z80_YF)) |
++                     ((addr >> 8) & (Z80_XF | Z80_YF)));
+   } break; // bit y,(iz+d)
+   case 2: result = val & ~(1 << y_); break; // res y, (iz+d)
+   case 3: result = val | (1 << y_); break; // set y, (iz+d)
+@@ -1528,20 +1523,16 @@ void exec_opcode_ed(z80* const z, uint8_t opcode) {
+ 
+   case 0x57:
+     z->a = z->i;
+-    z->sf = z->a >> 7;
+-    z->zf = z->a == 0;
+-    z->hf = 0;
+-    z->nf = 0;
+-    z->pf = z->iff2;
++    z->f = (uint8_t)((z->f & (Z80_CF | Z80_XF | Z80_YF)) |
++                     (k_sz53[z->a] & ~(Z80_XF | Z80_YF)) |
++                     (z->iff2 ? Z80_PF : 0u));
+     break; // ld a,i
+ 
+   case 0x5F:
+     z->a = z->r;
+-    z->sf = z->a >> 7;
+-    z->zf = z->a == 0;
+-    z->hf = 0;
+-    z->nf = 0;
+-    z->pf = z->iff2;
++    z->f = (uint8_t)((z->f & (Z80_CF | Z80_XF | Z80_YF)) |
++                     (k_sz53[z->a] & ~(Z80_XF | Z80_YF)) |
++                     (z->iff2 ? Z80_PF : 0u));
+     break; // ld a,r
+ 
+   case 0x45:
+@@ -1582,7 +1573,7 @@ void exec_opcode_ed(z80* const z, uint8_t opcode) {
+   case 0xA9: cpd(z); break; // cpd
+   case 0xB1: {
+     cpi(z);
+-    if (get_bc(z) != 0 && !z->zf) {
++    if (get_bc(z) != 0 && !(z->f & Z80_ZF)) {
+       z->pc -= 2;
+       z->cyc += 5;
+       z->mem_ptr = z->pc + 1;
+@@ -1592,7 +1583,7 @@ void exec_opcode_ed(z80* const z, uint8_t opcode) {
+   } break; // cpir
+   case 0xB9: {
+     cpd(z);
+-    if (get_bc(z) != 0 && !z->zf) {
++    if (get_bc(z) != 0 && !(z->f & Z80_ZF)) {
+       z->pc -= 2;
+       z->cyc += 5;
+     } else {
+@@ -1737,32 +1728,18 @@ void exec_opcode_ed(z80* const z, uint8_t opcode) {
+   case 0x67: {
+     uint8_t a = z->a;
+     uint8_t val = rb(z, get_hl(z));
+-    z->a = (a & 0xF0) | (val & 0xF);
+-    wb(z, get_hl(z), (val >> 4) | (a << 4));
+-
+-    z->nf = 0;
+-    z->hf = 0;
+-    z->xf = GET_BIT(3, z->a);
+-    z->yf = GET_BIT(5, z->a);
+-    z->zf = z->a == 0;
+-    z->sf = z->a >> 7;
+-    z->pf = parity(z->a);
++    z->a = (uint8_t)((a & 0xF0u) | (val & 0xFu));
++    wb(z, get_hl(z), (uint8_t)((val >> 4) | (a << 4)));
++    z->f = (uint8_t)((z->f & Z80_CF) | k_sz53p[z->a]);
+     z->mem_ptr = get_hl(z) + 1;
+   } break; // rrd
+ 
+   case 0x6F: {
+     uint8_t a = z->a;
+     uint8_t val = rb(z, get_hl(z));
+-    z->a = (a & 0xF0) | (val >> 4);
+-    wb(z, get_hl(z), (val << 4) | (a & 0xF));
+-
+-    z->nf = 0;
+-    z->hf = 0;
+-    z->xf = GET_BIT(3, z->a);
+-    z->yf = GET_BIT(5, z->a);
+-    z->zf = z->a == 0;
+-    z->sf = z->a >> 7;
+-    z->pf = parity(z->a);
++    z->a = (uint8_t)((a & 0xF0u) | (val >> 4));
++    wb(z, get_hl(z), (uint8_t)((val << 4) | (a & 0xFu)));
++    z->f = (uint8_t)((z->f & Z80_CF) | k_sz53p[z->a]);
+     z->mem_ptr = get_hl(z) + 1;
+   } break; // rld
+ 
+@@ -1771,3 +1748,7 @@ void exec_opcode_ed(z80* const z, uint8_t opcode) {
+ }
+ 
+ #undef GET_BIT
++
++#ifdef Z80_MSLUG_RECOMP_INC
++#include Z80_MSLUG_RECOMP_INC
++#endif
+diff --git a/z80.h b/z80.h
+index 4e2b0b4..dacf666 100644
+--- a/z80.h
++++ b/z80.h
+@@ -12,6 +12,8 @@ struct z80 {
+   uint8_t (*port_in)(z80*, uint8_t);
+   void (*port_out)(z80*, uint8_t, uint8_t);
+   void* userdata;
++  const uint8_t* const* read_page;
++  uint8_t* ram_2k;
+ 
+   unsigned long cyc; // cycle count (t-states)
+ 
+@@ -21,19 +23,34 @@ struct z80 {
+   uint8_t a_, b_, c_, d_, e_, h_, l_, f_; // alternate registers
+   uint8_t i, r; // interrupt vector, memory refresh
+ 
+-  // flags: sign, zero, yf, half-carry, xf, parity/overflow, negative, carry
+-  bool sf : 1, zf : 1, yf : 1, hf : 1, xf : 1, pf : 1, nf : 1, cf : 1;
++  // packed Z80 F register: S(7) Z(6) Y(5) H(4) X(3) P/V(2) N(1) C(0)
++  uint8_t f;
+ 
+   uint8_t iff_delay;
+   uint8_t interrupt_mode;
+   uint8_t int_data;
+-  bool iff1 : 1, iff2 : 1;
+-  bool halted : 1;
+-  bool int_pending : 1, nmi_pending : 1;
++  bool iff1, iff2;
++  bool halted;
++  bool int_pending, nmi_pending;
++  unsigned long run_stop_cyc;
++  void (*recomp_run)(z80* const z);
+ };
+ 
++#define Z80_CF 0x01u
++#define Z80_NF 0x02u
++#define Z80_PF 0x04u
++#define Z80_XF 0x08u
++#define Z80_HF 0x10u
++#define Z80_YF 0x20u
++#define Z80_ZF 0x40u
++#define Z80_SF 0x80u
++
++extern bool ng_z80_interp_mode;
++
+ void z80_init(z80* const z);
+ void z80_step(z80* const z);
++void z80_run(z80* const z);
++void z80_process_interrupts(z80* const z);
+ void z80_debug_output(z80* const z);
+ void z80_gen_nmi(z80* const z);
+ void z80_gen_int(z80* const z, uint8_t data);

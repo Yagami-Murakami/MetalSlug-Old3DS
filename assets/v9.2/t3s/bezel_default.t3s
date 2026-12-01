@@ -1,0 +1,5 @@
+--atlas -f rgb565 -z auto
+bezel_default/top.png
+bezel_default/bottom.png
+bezel_default/left.png
+bezel_default/right.png

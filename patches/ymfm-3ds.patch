@@ -1,0 +1,2401 @@
+diff --git a/src/ymfm_adpcm.cpp b/src/ymfm_adpcm.cpp
+index 4bc22be..77a5762 100644
+--- a/src/ymfm_adpcm.cpp
++++ b/src/ymfm_adpcm.cpp
+@@ -70,18 +70,18 @@ void adpcm_a_registers::save_restore(ymfm_saved_state &state)
+ //  adpcm_a_channel - constructor
+ //-------------------------------------------------
+ 
+-adpcm_a_channel::adpcm_a_channel(adpcm_a_engine &owner, uint32_t choffs, uint32_t addrshift) :
+-	m_choffs(choffs),
+-	m_address_shift(addrshift),
+-	m_playing(0),
+-	m_curnibble(0),
+-	m_curbyte(0),
+-	m_curaddress(0),
+-	m_accumulator(0),
+-	m_step_index(0),
+-	m_regs(owner.regs()),
+-	m_owner(owner)
++adpcm_a_channel::adpcm_a_channel(adpcm_a_engine &owner, uint32_t choffs, uint32_t addrshift)
+ {
++	init(owner, choffs, addrshift);
++}
++
++void adpcm_a_channel::init(adpcm_a_engine &owner, uint32_t choffs, uint32_t addrshift)
++{
++	m_choffs = choffs;
++	m_address_shift = addrshift;
++	m_regs = &owner.regs();
++	m_owner = &owner;
++	reset();
+ }
+ 
+ 
+@@ -125,7 +125,7 @@ void adpcm_a_channel::keyonoff(bool on)
+ 	m_playing = on;
+ 	if (m_playing)
+ 	{
+-		m_curaddress = m_regs.ch_start(m_choffs) << m_address_shift;
++		m_curaddress = m_regs->ch_start(m_choffs) << m_address_shift;
+ 		m_curnibble = 0;
+ 		m_curbyte = 0;
+ 		m_accumulator = 0;
+@@ -135,11 +135,11 @@ void adpcm_a_channel::keyonoff(bool on)
+ 		if (((debug::GLOBAL_ADPCM_A_CHANNEL_MASK >> m_choffs) & 1) != 0)
+ 			debug::log_keyon("KeyOn ADPCM-A%d: pan=%d%d start=%04X end=%04X level=%02X\n",
+ 				m_choffs,
+-				m_regs.ch_pan_left(m_choffs),
+-				m_regs.ch_pan_right(m_choffs),
+-				m_regs.ch_start(m_choffs),
+-				m_regs.ch_end(m_choffs),
+-				m_regs.ch_instrument_level(m_choffs));
++				m_regs->ch_pan_left(m_choffs),
++				m_regs->ch_pan_right(m_choffs),
++				m_regs->ch_start(m_choffs),
++				m_regs->ch_end(m_choffs),
++				m_regs->ch_instrument_level(m_choffs));
+ 	}
+ }
+ 
+@@ -169,14 +169,14 @@ bool adpcm_a_channel::clock()
+ 		// note also: end address is inclusive, so wait until we are about to fetch
+ 		// the sample just after the end before stopping; this is needed for nitd's
+ 		// jump sound, for example
+-		uint32_t end = (m_regs.ch_end(m_choffs) + 1) << m_address_shift;
++		uint32_t end = (m_regs->ch_end(m_choffs) + 1) << m_address_shift;
+ 		if (((m_curaddress ^ end) & 0xfffff) == 0)
+ 		{
+ 			m_playing = m_accumulator = 0;
+ 			return true;
+ 		}
+ 
+-		m_curbyte = m_owner.intf().ymfm_external_read(ACCESS_ADPCM_A, m_curaddress++);
++		m_curbyte = m_owner->fast_read(m_curaddress++);
+ 		data = m_curbyte >> 4;
+ 		m_curnibble = 1;
+ 	}
+@@ -199,7 +199,7 @@ bool adpcm_a_channel::clock()
+ 		449, 494,  544,  598,  658,  724,  796,
+ 		876, 963, 1060, 1166, 1282, 1411, 1552
+ 	};
+-	int32_t delta = (2 * bitfield(data, 0, 3) + 1) * s_steps[m_step_index] / 8;
++	int32_t delta = int32_t((uint32_t(2 * bitfield(data, 0, 3) + 1) * s_steps[m_step_index]) >> 3);
+ 	if (bitfield(data, 3))
+ 		delta = -delta;
+ 
+@@ -222,8 +222,11 @@ bool adpcm_a_channel::clock()
+ template<int NumOutputs>
+ void adpcm_a_channel::output(ymfm_output<NumOutputs> &output) const
+ {
++	if (m_accumulator == 0)
++		return;
++
+ 	// volume combines instrument and total levels
+-	int vol = (m_regs.ch_instrument_level(m_choffs) ^ 0x1f) + (m_regs.total_level() ^ 0x3f);
++	int vol = (m_regs->ch_instrument_level(m_choffs) ^ 0x1f) + (m_regs->total_level() ^ 0x3f);
+ 
+ 	// if combined is maximum, don't add to outputs
+ 	if (vol >= 63)
+@@ -239,9 +242,9 @@ void adpcm_a_channel::output(ymfm_output<NumOutputs> &output) const
+ 	int16_t value = ((int16_t(m_accumulator << 4) * mul) >> shift) & ~3;
+ 
+ 	// apply to left/right as appropriate
+-	if (NumOutputs == 1 || m_regs.ch_pan_left(m_choffs))
++	if (NumOutputs == 1 || m_regs->ch_pan_left(m_choffs))
+ 		output.data[0] += value;
+-	if (NumOutputs > 1 && m_regs.ch_pan_right(m_choffs))
++	if (NumOutputs > 1 && m_regs->ch_pan_right(m_choffs))
+ 		output.data[1] += value;
+ }
+ 
+@@ -258,9 +261,9 @@ void adpcm_a_channel::output(ymfm_output<NumOutputs> &output) const
+ adpcm_a_engine::adpcm_a_engine(ymfm_interface &intf, uint32_t addrshift) :
+ 	m_intf(intf)
+ {
+-	// create the channels
++	// initialize contiguous channels
+ 	for (int chnum = 0; chnum < CHANNELS; chnum++)
+-		m_channel[chnum] = std::make_unique<adpcm_a_channel>(*this, chnum, addrshift);
++		m_channel[chnum].init(*this, chnum, addrshift);
+ }
+ 
+ 
+@@ -272,10 +275,12 @@ void adpcm_a_engine::reset()
+ {
+ 	// reset register state
+ 	m_regs.reset();
++	m_playing_mask = 0;
++	m_accum_mask = 0;
+ 
+ 	// reset each channel
+ 	for (auto &chan : m_channel)
+-		chan->reset();
++		chan.reset();
+ }
+ 
+ 
+@@ -289,8 +294,16 @@ void adpcm_a_engine::save_restore(ymfm_saved_state &state)
+ 	m_regs.save_restore(state);
+ 
+ 	// save channel state
++	m_playing_mask = 0;
++	m_accum_mask = 0;
+ 	for (int chnum = 0; chnum < CHANNELS; chnum++)
+-		m_channel[chnum]->save_restore(state);
++	{
++		m_channel[chnum].save_restore(state);
++		if (m_channel[chnum].playing())
++			m_playing_mask |= uint8_t(1u << chnum);
++		if (m_channel[chnum].playing() || m_channel[chnum].has_output())
++			m_accum_mask |= uint8_t(1u << chnum);
++	}
+ }
+ 
+ 
+@@ -300,12 +313,27 @@ void adpcm_a_engine::save_restore(ymfm_saved_state &state)
+ 
+ uint32_t adpcm_a_engine::clock(uint32_t chanmask)
+ {
+-	// clock each channel, setting a bit in result if it finished
++	uint32_t active = chanmask & (m_playing_mask | m_accum_mask);
++	if (active == 0)
++		return 0;
++
++	// clock active channels only, setting a bit in result if it finished
+ 	uint32_t result = 0;
+-	for (int chnum = 0; chnum < CHANNELS; chnum++)
+-		if (bitfield(chanmask, chnum))
+-			if (m_channel[chnum]->clock())
+-				result |= 1 << chnum;
++	while (active != 0)
++	{
++		int chnum = __builtin_ctz(active);
++		active &= active - 1u;
++		if (m_channel[chnum].clock())
++		{
++			m_playing_mask &= uint8_t(~(1u << chnum));
++			m_accum_mask &= uint8_t(~(1u << chnum));
++			result |= 1u << chnum;
++		}
++		else if (!m_channel[chnum].playing() && !m_channel[chnum].has_output())
++		{
++			m_accum_mask &= uint8_t(~(1u << chnum));
++		}
++	}
+ 
+ 	// return the bitmask of completed samples
+ 	return result;
+@@ -319,13 +347,14 @@ uint32_t adpcm_a_engine::clock(uint32_t chanmask)
+ template<int NumOutputs>
+ void adpcm_a_engine::output(ymfm_output<NumOutputs> &output, uint32_t chanmask)
+ {
+-	// mask out some channels for debug purposes
+-	chanmask &= debug::GLOBAL_ADPCM_A_CHANNEL_MASK;
+-
+-	// compute the output of each channel
+-	for (int chnum = 0; chnum < CHANNELS; chnum++)
+-		if (bitfield(chanmask, chnum))
+-			m_channel[chnum]->output(output);
++	// mask out inactive/silent and debug-masked channels
++	uint32_t active = chanmask & debug::GLOBAL_ADPCM_A_CHANNEL_MASK & m_accum_mask;
++	while (active != 0)
++	{
++		int chnum = __builtin_ctz(active);
++		active &= active - 1u;
++		m_channel[chnum].output(output);
++	}
+ }
+ 
+ template void adpcm_a_engine::output<1>(ymfm_output<1> &output, uint32_t chanmask);
+@@ -344,9 +373,25 @@ void adpcm_a_engine::write(uint32_t regnum, uint8_t data)
+ 
+ 	// actively handle writes to the control register
+ 	if (regnum == 0x00)
++	{
++		bool on = bitfield(~data, 7) != 0;
+ 		for (int chnum = 0; chnum < CHANNELS; chnum++)
++		{
+ 			if (bitfield(data, chnum))
+-				m_channel[chnum]->keyonoff(bitfield(~data, 7));
++			{
++				m_channel[chnum].keyonoff(on);
++				if (on)
++				{
++					m_playing_mask |= uint8_t(1u << chnum);
++					m_accum_mask |= uint8_t(1u << chnum);
++				}
++				else
++				{
++					m_playing_mask &= uint8_t(~(1u << chnum));
++				}
++			}
++		}
++	}
+ }
+ 
+ 
+@@ -464,7 +509,7 @@ void adpcm_b_channel::clock()
+ 	{
+ 		// playing from RAM/ROM
+ 		if (m_regs.external())
+-			m_curbyte = m_owner.intf().ymfm_external_read(ACCESS_ADPCM_B, m_curaddress);
++			m_curbyte = m_owner.fast_read(m_curaddress);
+ 	}
+ 
+ 	// extract the nibble from our current byte
+@@ -519,7 +564,7 @@ void adpcm_b_channel::clock()
+ 	m_prev_accum = m_accumulator;
+ 
+ 	// forecast to next forecast: 1/8, 3/8, 5/8, 7/8, 9/8, 11/8, 13/8, 15/8
+-	int32_t delta = (2 * bitfield(data, 0, 3) + 1) * m_adpcm_step / 8;
++	int32_t delta = int32_t(((2u * bitfield(data, 0, 3) + 1u) * uint32_t(m_adpcm_step)) >> 3);
+ 	if (bitfield(data, 3))
+ 		delta = -delta;
+ 
+@@ -528,7 +573,7 @@ void adpcm_b_channel::clock()
+ 
+ 	// scale the ADPCM step: 0.9, 0.9, 0.9, 0.9, 1.2, 1.6, 2.0, 2.4
+ 	static uint8_t const s_step_scale[8] = { 57, 57, 57, 57, 77, 102, 128, 153 };
+-	m_adpcm_step = clamp((m_adpcm_step * s_step_scale[bitfield(data, 0, 3)]) / 64, STEP_MIN, STEP_MAX);
++	m_adpcm_step = clamp(int32_t((uint32_t(m_adpcm_step) * s_step_scale[bitfield(data, 0, 3)]) >> 6), STEP_MIN, STEP_MAX);
+ }
+ 
+ 
+@@ -544,6 +589,9 @@ void adpcm_b_channel::output(ymfm_output<NumOutputs> &output, uint32_t rshift) c
+ 	if ((debug::GLOBAL_ADPCM_B_CHANNEL_MASK & 1) == 0)
+ 		return;
+ 
++	if ((m_accumulator | m_prev_accum) == 0 || m_regs.level() == 0)
++		return;
++
+ 	// do a linear interpolation between samples
+ 	int32_t result = (m_prev_accum * int32_t((m_position ^ 0xffff) + 1) + m_accumulator * int32_t(m_position)) >> 16;
+ 
+@@ -729,10 +777,9 @@ void adpcm_b_channel::load_start()
+ //-------------------------------------------------
+ 
+ adpcm_b_engine::adpcm_b_engine(ymfm_interface &intf, uint32_t addrshift) :
+-	m_intf(intf)
++	m_intf(intf),
++	m_channel(*this, addrshift)
+ {
+-	// create the channel (only one supported for now, but leaving possibilities open)
+-	m_channel = std::make_unique<adpcm_b_channel>(*this, addrshift);
+ }
+ 
+ 
+@@ -746,7 +793,7 @@ void adpcm_b_engine::reset()
+ 	m_regs.reset();
+ 
+ 	// reset each channel
+-	m_channel->reset();
++	m_channel.reset();
+ }
+ 
+ 
+@@ -760,7 +807,7 @@ void adpcm_b_engine::save_restore(ymfm_saved_state &state)
+ 	m_regs.save_restore(state);
+ 
+ 	// save channel state
+-	m_channel->save_restore(state);
++	m_channel.save_restore(state);
+ }
+ 
+ 
+@@ -771,7 +818,7 @@ void adpcm_b_engine::save_restore(ymfm_saved_state &state)
+ void adpcm_b_engine::clock()
+ {
+ 	// clock each channel, setting a bit in result if it finished
+-	m_channel->clock();
++	m_channel.clock();
+ }
+ 
+ 
+@@ -783,7 +830,7 @@ template<int NumOutputs>
+ void adpcm_b_engine::output(ymfm_output<NumOutputs> &output, uint32_t rshift)
+ {
+ 	// compute the output of each channel
+-	m_channel->output(output, rshift);
++	m_channel.output(output, rshift);
+ }
+ 
+ template void adpcm_b_engine::output<1>(ymfm_output<1> &output, uint32_t rshift);
+@@ -801,7 +848,7 @@ void adpcm_b_engine::write(uint32_t regnum, uint8_t data)
+ 	m_regs.write(regnum, data);
+ 
+ 	// let the channel handle any special writes
+-	m_channel->write(regnum, data);
++	m_channel.write(regnum, data);
+ }
+ 
+ }
+diff --git a/src/ymfm_adpcm.h b/src/ymfm_adpcm.h
+index d74e24f..1285a9b 100644
+--- a/src/ymfm_adpcm.h
++++ b/src/ymfm_adpcm.h
+@@ -130,7 +130,9 @@ class adpcm_a_channel
+ {
+ public:
+ 	// constructor
++	adpcm_a_channel() = default;
+ 	adpcm_a_channel(adpcm_a_engine &owner, uint32_t choffs, uint32_t addrshift);
++	void init(adpcm_a_engine &owner, uint32_t choffs, uint32_t addrshift);
+ 
+ 	// reset the channel state
+ 	void reset();
+@@ -144,22 +146,25 @@ public:
+ 	// master clockingfunction
+ 	bool clock();
+ 
++	bool playing() const { return m_playing != 0; }
++	bool has_output() const { return m_accumulator != 0; }
++
+ 	// return the computed output value, with panning applied
+ 	template<int NumOutputs>
+ 	void output(ymfm_output<NumOutputs> &output) const;
+ 
+ private:
+ 	// internal state
+-	uint32_t const m_choffs;              // channel offset
+-	uint32_t const m_address_shift;       // address bits shift-left
+-	uint32_t m_playing;                   // currently playing?
+-	uint32_t m_curnibble;                 // index of the current nibble
+-	uint32_t m_curbyte;                   // current byte of data
+-	uint32_t m_curaddress;                // current address
+-	int32_t m_accumulator;                // accumulator
+-	int32_t m_step_index;                 // index in the stepping table
+-	adpcm_a_registers &m_regs;            // reference to registers
+-	adpcm_a_engine &m_owner;              // reference to our owner
++	uint32_t m_choffs = 0;                // channel offset
++	uint32_t m_address_shift = 0;         // address bits shift-left
++	uint32_t m_playing = 0;               // currently playing?
++	uint32_t m_curnibble = 0;             // index of the current nibble
++	uint32_t m_curbyte = 0;               // current byte of data
++	uint32_t m_curaddress = 0;            // current address
++	int32_t m_accumulator = 0;            // accumulator
++	int32_t m_step_index = 0;             // index in the stepping table
++	adpcm_a_registers *m_regs = nullptr;  // pointer to registers
++	adpcm_a_engine *m_owner = nullptr;    // pointer to our owner
+ };
+ 
+ 
+@@ -200,14 +205,43 @@ public:
+ 	// return a reference to our interface
+ 	ymfm_interface &intf() { return m_intf; }
+ 
++	// optional direct V-ROM buffers (supports 1 or 2 contiguous/split V-ROM banks)
++	void set_roms(uint8_t const *r0, uint32_t s0, uint8_t const *r1, uint32_t s1)
++	{
++		m_r0 = r0;
++		m_s0 = s0;
++		m_r1 = r1;
++		m_s1 = s1;
++	}
++	uint8_t fast_read(uint32_t address) const
++	{
++		if (m_r0 != nullptr)
++		{
++			if (address < m_s0)
++				return m_r0[address];
++			uint32_t off = address - m_s0;
++			return (off < m_s1) ? m_r1[off] : 0;
++		}
++		return m_intf.ymfm_external_read(ACCESS_ADPCM_A, address);
++	}
++
+ 	// return a reference to our registers
+ 	adpcm_a_registers &regs() { return m_regs; }
+ 
++	bool has_active() const { return (m_playing_mask | m_accum_mask) != 0; }
++	bool has_output() const { return m_accum_mask != 0; }
++
+ private:
+ 	// internal state
+ 	ymfm_interface &m_intf;                                 // reference to the interface
+-	std::unique_ptr<adpcm_a_channel> m_channel[CHANNELS]; // array of channels
+-	adpcm_a_registers m_regs;                             // registers
++	uint8_t const *m_r0 = nullptr;
++	uint32_t m_s0 = 0;
++	uint8_t const *m_r1 = nullptr;
++	uint32_t m_s1 = 0;
++	uint8_t m_playing_mask = 0;
++	uint8_t m_accum_mask = 0;
++	adpcm_a_registers m_regs;                               // registers
++	adpcm_a_channel m_channel[CHANNELS];                    // contiguous channel array
+ };
+ 
+ 
+@@ -334,6 +368,9 @@ public:
+ 	// handle special register writes
+ 	void write(uint32_t regnum, uint8_t value);
+ 
++	// return whether ADPCM-B currently outputs non-zero sound
++	bool audible() const { return (m_accumulator | m_prev_accum) != 0 && m_regs.level() != 0; }
++
+ private:
+ 	// helper - return the current address shift
+ 	uint32_t address_shift() const;
+@@ -385,13 +422,15 @@ public:
+ 	void output(ymfm_output<NumOutputs> &output, uint32_t rshift);
+ 
+ 	// read from the ADPCM-B registers
+-	uint32_t read(uint32_t regnum) { return m_channel->read(regnum); }
++	uint32_t read(uint32_t regnum) { return m_channel.read(regnum); }
+ 
+ 	// write to the ADPCM-B registers
+ 	void write(uint32_t regnum, uint8_t data);
+ 
+ 	// status
+-	uint8_t status() const { return m_channel->status(); }
++	uint8_t status() const { return m_channel.status(); }
++	bool active() const { return (m_channel.status() & adpcm_b_channel::STATUS_PLAYING) != 0; }
++	bool audible() const { return m_channel.audible(); }
+ 
+ 	// return a reference to our interface
+ 	ymfm_interface &intf() { return m_intf; }
+@@ -399,11 +438,35 @@ public:
+ 	// return a reference to our registers
+ 	adpcm_b_registers &regs() { return m_regs; }
+ 
++	// optional direct V-ROM buffers (supports 1 or 2 contiguous/split V-ROM banks)
++	void set_roms(uint8_t const *r0, uint32_t s0, uint8_t const *r1, uint32_t s1)
++	{
++		m_r0 = r0;
++		m_s0 = s0;
++		m_r1 = r1;
++		m_s1 = s1;
++	}
++	uint8_t fast_read(uint32_t address) const
++	{
++		if (m_r0 != nullptr)
++		{
++			if (address < m_s0)
++				return m_r0[address];
++			uint32_t off = address - m_s0;
++			return (off < m_s1) ? m_r1[off] : 0;
++		}
++		return m_intf.ymfm_external_read(ACCESS_ADPCM_B, address);
++	}
++
+ private:
+ 	// internal state
+ 	ymfm_interface &m_intf;                     // reference to our interface
+-	std::unique_ptr<adpcm_b_channel> m_channel; // channel pointer
++	uint8_t const *m_r0 = nullptr;
++	uint32_t m_s0 = 0;
++	uint8_t const *m_r1 = nullptr;
++	uint32_t m_s1 = 0;
+ 	adpcm_b_registers m_regs;                   // registers
++	adpcm_b_channel m_channel;                  // inline channel
+ };
+ 
+ }
+diff --git a/src/ymfm_fm.h b/src/ymfm_fm.h
+index d40409f..12094e7 100644
+--- a/src/ymfm_fm.h
++++ b/src/ymfm_fm.h
+@@ -75,6 +75,9 @@ struct opdata_cache
+ 	uint32_t eg_sustain;              // sustain level, shifted up to envelope values
+ 	uint8_t eg_rate[EG_STATES];       // envelope rate, including KSR
+ 	uint8_t eg_shift = 0;             // envelope shift amount
++	uint8_t am_enable = 0;            // cached LFO AM enable
++	uint8_t ssg_eg_enable = 0;        // cached SSG-EG enable
++	uint8_t ssg_eg_mode = 0;          // cached SSG-EG mode
+ };
+ 
+ 
+@@ -131,6 +134,7 @@ public:
+ 	// per-operator register defaults
+ 	uint32_t op_ssg_eg_enable(uint32_t opoffs) const { return 0; } // OPN(A) only
+ 	uint32_t op_ssg_eg_mode(uint32_t opoffs) const   { return 0; } // OPN(A) only
++	static constexpr uint32_t modified_channel_mask(uint16_t regnum) { (void)regnum; return 0xffffffffu; }
+ 
+ protected:
+ 	// helper to encode four operator numbers into a 32-bit value in the
+@@ -169,7 +173,9 @@ class fm_operator
+ 
+ public:
+ 	// constructor
++	fm_operator() = default;
+ 	fm_operator(fm_engine_base<RegisterType> &owner, uint32_t opoffs);
++	void init(fm_engine_base<RegisterType> &owner, uint32_t opoffs);
+ 
+ 	// save/restore
+ 	void save_restore(ymfm_saved_state &state);
+@@ -186,9 +192,11 @@ public:
+ 
+ 	// prepare prior to clocking
+ 	bool prepare();
++	bool is_active() const { return (m_env_state != (RegisterType::EG_HAS_REVERB ? EG_REVERB : EG_RELEASE) || m_env_attenuation < EG_QUIET); }
+ 
+ 	// master clocking function
+ 	void clock(uint32_t env_counter, int32_t lfo_raw_pm);
++	void clock_half(bool do_env, uint32_t env_arg, int32_t lfo_raw_pm);
+ 
+ 	// return the current phase value
+ 	uint32_t phase() const { return m_phase >> 10; }
+@@ -203,7 +211,7 @@ public:
+ 	void keyonoff(uint32_t on, keyon_type type);
+ 
+ 	// return a reference to our registers
+-	RegisterType &regs() const { return m_regs; }
++	RegisterType &regs() const { return *m_regs; }
+ 
+ 	// simple getters for debugging
+ 	envelope_state debug_eg_state() const { return m_env_state; }
+@@ -223,22 +231,23 @@ private:
+ 	void clock_ssg_eg_state();
+ 	void clock_envelope(uint32_t env_counter);
+ 	void clock_phase(int32_t lfo_raw_pm);
++	void clock_phase_half(int32_t lfo_raw_pm);
+ 
+ 	// return effective attenuation of the envelope
+ 	uint32_t envelope_attenuation(uint32_t am_offset) const;
+ 
+ 	// internal state
+-	uint32_t m_choffs;                     // channel offset in registers
+-	uint32_t m_opoffs;                     // operator offset in registers
+-	uint32_t m_phase;                      // current phase value (10.10 format)
+-	uint16_t m_env_attenuation;            // computed envelope attenuation (4.6 format)
+-	envelope_state m_env_state;            // current envelope state
+-	uint8_t m_ssg_inverted;                // non-zero if the output should be inverted (bit 0)
+-	uint8_t m_key_state;                   // current key state: on or off (bit 0)
+-	uint8_t m_keyon_live;                  // live key on state (bit 0 = direct, bit 1 = rhythm, bit 2 = CSM)
+-	opdata_cache m_cache;                  // cached values for performance
+-	RegisterType &m_regs;                  // direct reference to registers
+-	fm_engine_base<RegisterType> &m_owner; // reference to the owning engine
++	uint32_t m_choffs = 0;                         // channel offset in registers
++	uint32_t m_opoffs = 0;                         // operator offset in registers
++	uint32_t m_phase = 0;                          // current phase value (10.10 format)
++	uint16_t m_env_attenuation = 0x3ff;            // computed envelope attenuation (4.6 format)
++	envelope_state m_env_state = EG_RELEASE;       // current envelope state
++	uint8_t m_ssg_inverted = 0;                    // non-zero if the output should be inverted (bit 0)
++	uint8_t m_key_state = 0;                       // current key state: on or off (bit 0)
++	uint8_t m_keyon_live = 0;                      // live key on state (bit 0 = direct, bit 1 = rhythm, bit 2 = CSM)
++	opdata_cache m_cache;                          // cached values for performance
++	RegisterType *m_regs = nullptr;                // pointer to registers
++	fm_engine_base<RegisterType> *m_owner = nullptr; // pointer to the owning engine
+ };
+ 
+ 
+@@ -253,7 +262,9 @@ class fm_channel
+ 
+ public:
+ 	// constructor
++	fm_channel() = default;
+ 	fm_channel(fm_engine_base<RegisterType> &owner, uint32_t choffs);
++	void init(fm_engine_base<RegisterType> &owner, uint32_t choffs);
+ 
+ 	// save/restore
+ 	void save_restore(ymfm_saved_state &state);
+@@ -278,9 +289,11 @@ public:
+ 
+ 	// prepare prior to clocking
+ 	bool prepare();
++	bool is_active() const;
+ 
+ 	// master clocking function
+ 	void clock(uint32_t env_counter, int32_t lfo_raw_pm);
++	void clock_half(bool do_env, uint32_t env_arg, int32_t lfo_raw_pm);
+ 
+ 	// specific 2-operator and 4-operator output handlers
+ 	void output_2op(output_data &output, uint32_t rshift, int32_t clipmax) const;
+@@ -300,7 +313,7 @@ public:
+ 	}
+ 
+ 	// return a reference to our registers
+-	RegisterType &regs() const { return m_regs; }
++	RegisterType &regs() const { return *m_regs; }
+ 
+ 	// simple getters for debugging
+ 	fm_operator<RegisterType> *debug_operator(uint32_t index) const { return m_op[index]; }
+@@ -316,23 +329,23 @@ private:
+ 		constexpr int out2_index = 2 % RegisterType::OUTPUTS;
+ 		constexpr int out3_index = 3 % RegisterType::OUTPUTS;
+ 
+-		if (RegisterType::OUTPUTS == 1 || m_regs.ch_output_0(choffs))
++		if (RegisterType::OUTPUTS == 1 || m_regs->ch_output_0(choffs))
+ 			output.data[out0_index] += value;
+-		if (RegisterType::OUTPUTS >= 2 && m_regs.ch_output_1(choffs))
++		if (RegisterType::OUTPUTS >= 2 && m_regs->ch_output_1(choffs))
+ 			output.data[out1_index] += value;
+-		if (RegisterType::OUTPUTS >= 3 && m_regs.ch_output_2(choffs))
++		if (RegisterType::OUTPUTS >= 3 && m_regs->ch_output_2(choffs))
+ 			output.data[out2_index] += value;
+-		if (RegisterType::OUTPUTS >= 4 && m_regs.ch_output_3(choffs))
++		if (RegisterType::OUTPUTS >= 4 && m_regs->ch_output_3(choffs))
+ 			output.data[out3_index] += value;
+ 	}
+ 
+ 	// internal state
+-	uint32_t m_choffs;                     // channel offset in registers
+-	int16_t m_feedback[2];                 // feedback memory for operator 1
+-	mutable int16_t m_feedback_in;         // next input value for op 1 feedback (set in output)
+-	std::array<fm_operator<RegisterType> *, 4> m_op; // up to 4 operators
+-	RegisterType &m_regs;                  // direct reference to registers
+-	fm_engine_base<RegisterType> &m_owner; // reference to the owning engine
++	uint32_t m_choffs = 0;                         // channel offset in registers
++	int16_t m_feedback[2] = { 0, 0 };              // feedback memory for operator 1
++	mutable int16_t m_feedback_in = 0;             // next input value for op 1 feedback (set in output)
++	std::array<fm_operator<RegisterType> *, 4> m_op = { nullptr, nullptr, nullptr, nullptr }; // up to 4 operators
++	RegisterType *m_regs = nullptr;                // pointer to registers
++	fm_engine_base<RegisterType> *m_owner = nullptr; // pointer to the owning engine
+ };
+ 
+ 
+@@ -371,6 +384,7 @@ public:
+ 
+ 	// master clocking function
+ 	uint32_t clock(uint32_t chanmask);
++	uint32_t clock_half_rate(uint32_t chanmask);
+ 
+ 	// compute sum of channel outputs
+ 	void output(output_data &output, uint32_t rshift, int32_t clipmax, uint32_t chanmask) const;
+@@ -418,8 +432,8 @@ public:
+ 	void invalidate_caches() { m_modified_channels = RegisterType::ALL_CHANNELS; }
+ 
+ 	// simple getters for debugging
+-	fm_channel<RegisterType> *debug_channel(uint32_t index) const { return m_channel[index].get(); }
+-	fm_operator<RegisterType> *debug_operator(uint32_t index) const { return m_operator[index].get(); }
++	fm_channel<RegisterType> *debug_channel(uint32_t index) { return &m_channel[index]; }
++	fm_operator<RegisterType> *debug_operator(uint32_t index) { return &m_operator[index]; }
+ 
+ public:
+ 	// timer callback; called by the interface when a timer fires
+@@ -451,8 +465,8 @@ protected:
+ 	uint32_t m_modified_channels;    // mask of channels that have been modified
+ 	uint32_t m_prepare_count;        // counter to do periodic prepare sweeps
+ 	RegisterType m_regs;             // register accessor
+-	std::unique_ptr<fm_channel<RegisterType>> m_channel[CHANNELS]; // channel pointers
+-	std::unique_ptr<fm_operator<RegisterType>> m_operator[OPERATORS]; // operator pointers
++	fm_channel<RegisterType> m_channel[CHANNELS]; // contiguous channels
++	fm_operator<RegisterType> m_operator[OPERATORS]; // contiguous operators
+ #if (YMFM_DEBUG_LOG_WAVFILES)
+ 	mutable ymfm_wavfile<1> m_wavfile[CHANNELS]; // for debugging
+ #endif
+diff --git a/src/ymfm_fm.ipp b/src/ymfm_fm.ipp
+index 6754248..bce43b7 100644
+--- a/src/ymfm_fm.ipp
++++ b/src/ymfm_fm.ipp
+@@ -371,18 +371,19 @@ inline int32_t opn_lfo_pm_phase_adjustment(uint32_t fnum_bits, uint32_t pm_sensi
+ //-------------------------------------------------
+ 
+ template<class RegisterType>
+-fm_operator<RegisterType>::fm_operator(fm_engine_base<RegisterType> &owner, uint32_t opoffs) :
+-	m_choffs(0),
+-	m_opoffs(opoffs),
+-	m_phase(0),
+-	m_env_attenuation(0x3ff),
+-	m_env_state(EG_RELEASE),
+-	m_ssg_inverted(false),
+-	m_key_state(0),
+-	m_keyon_live(0),
+-	m_regs(owner.regs()),
+-	m_owner(owner)
++fm_operator<RegisterType>::fm_operator(fm_engine_base<RegisterType> &owner, uint32_t opoffs)
+ {
++	init(owner, opoffs);
++}
++
++template<class RegisterType>
++void fm_operator<RegisterType>::init(fm_engine_base<RegisterType> &owner, uint32_t opoffs)
++{
++	m_choffs = 0;
++	m_opoffs = opoffs;
++	m_regs = &owner.regs();
++	m_owner = &owner;
++	reset();
+ }
+ 
+ 
+@@ -427,7 +428,7 @@ template<class RegisterType>
+ bool fm_operator<RegisterType>::prepare()
+ {
+ 	// cache the data
+-	m_regs.cache_operator_data(m_choffs, m_opoffs, m_cache);
++	m_regs->cache_operator_data(m_choffs, m_opoffs, m_cache);
+ 
+ 	// clock the key state
+ 	clock_keystate(uint32_t(m_keyon_live != 0));
+@@ -446,7 +447,7 @@ template<class RegisterType>
+ void fm_operator<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
+ {
+ 	// clock the SSG-EG state (OPN/OPNA)
+-	if (m_regs.op_ssg_eg_enable(m_opoffs))
++	if (RegisterType::EG_HAS_SSG && m_cache.ssg_eg_enable)
+ 		clock_ssg_eg_state();
+ 	else
+ 		m_ssg_inverted = false;
+@@ -459,6 +460,25 @@ void fm_operator<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
+ 	clock_phase(lfo_raw_pm);
+ }
+ 
++template<class RegisterType>
++void fm_operator<RegisterType>::clock_half(bool do_env, uint32_t env_arg, int32_t lfo_raw_pm)
++{
++	if (RegisterType::EG_HAS_SSG && m_cache.ssg_eg_enable)
++	{
++		clock_ssg_eg_state();
++		clock_ssg_eg_state();
++	}
++	else
++	{
++		m_ssg_inverted = false;
++	}
++
++	if (do_env)
++		clock_envelope(env_arg);
++
++	clock_phase_half(lfo_raw_pm);
++}
++
+ 
+ //-------------------------------------------------
+ //  compute_volume - compute the 14-bit signed
+@@ -476,14 +496,19 @@ int32_t fm_operator<RegisterType>::compute_volume(uint32_t phase, uint32_t am_of
+ 	if (m_env_attenuation > EG_QUIET)
+ 		return 0;
+ 
++	// get the attenuation from the envelope generator as a 4.6 value, shifted up to 4.8
++	uint32_t env_attenuation = envelope_attenuation(am_offset) << 2;
++	if (env_attenuation >= 0xd00u)
++		return 0;
++
+ 	// get the absolute value of the sin, as attenuation, as a 4.8 fixed point value
+ 	uint32_t sin_attenuation = m_cache.waveform[phase & (RegisterType::WAVEFORM_LENGTH - 1)];
+ 
+-	// get the attenuation from the evelope generator as a 4.6 value, shifted up to 4.8
+-	uint32_t env_attenuation = envelope_attenuation(am_offset) << 2;
+-
+-	// combine into a 5.8 value, then convert from attenuation to 13-bit linear volume
+-	int32_t result = attenuation_to_volume((sin_attenuation & 0x7fff) + env_attenuation);
++	// combine into a 5.8 value; attenuation >= 0xd00 always yields 0 linear volume
++	uint32_t total = (sin_attenuation & 0x7fff) + env_attenuation;
++	if (total >= 0xd00u)
++		return 0;
++	int32_t result = attenuation_to_volume(total);
+ 
+ 	// negate if in the negative part of the sin wave (sign bit gives 14 bits)
+ 	return bitfield(sin_attenuation, 15) ? -result : result;
+@@ -507,7 +532,7 @@ int32_t fm_operator<RegisterType>::compute_noise_volume(uint32_t am_offset) cons
+ 	// QUESTION: is AM applied still?
+ 
+ 	// negate based on the noise state
+-	return bitfield(m_regs.noise_state(), 0) ? -result : result;
++	return bitfield(m_regs->noise_state(), 0) ? -result : result;
+ }
+ 
+ 
+@@ -540,7 +565,7 @@ void fm_operator<RegisterType>::start_attack(bool is_restart)
+ 	// one of the inverted modes is specified; leave this alone on a
+ 	// restart, as it is managed by the clock_ssg_eg_state() code
+ 	if (RegisterType::EG_HAS_SSG && !is_restart)
+-		m_ssg_inverted = m_regs.op_ssg_eg_enable(m_opoffs) & bitfield(m_regs.op_ssg_eg_mode(m_opoffs), 2);
++		m_ssg_inverted = m_cache.ssg_eg_enable & bitfield(m_cache.ssg_eg_mode, 2);
+ 
+ 	// reset the phase when we start an attack due to a key on
+ 	// (but not when due to an SSG-EG restart except in certain cases
+@@ -631,7 +656,7 @@ void fm_operator<RegisterType>::clock_ssg_eg_state()
+ 	//    101: inverted run once, hold low
+ 	//    110: inverted repeat, alternating between inverted/non-inverted
+ 	//    111: inverted run once, hold high
+-	uint32_t mode = m_regs.op_ssg_eg_mode(m_opoffs);
++	uint32_t mode = m_cache.ssg_eg_mode;
+ 
+ 	// hold modes (1/3/5/7)
+ 	if (bitfield(mode, 0))
+@@ -674,6 +699,9 @@ void fm_operator<RegisterType>::clock_ssg_eg_state()
+ template<class RegisterType>
+ void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
+ {
++	if (m_env_state == (RegisterType::EG_HAS_REVERB ? EG_REVERB : EG_RELEASE) && m_env_attenuation == 0x3ff)
++		return;
++
+ 	// handle attack->decay transitions
+ 	if (m_env_state == EG_ATTACK && m_env_attenuation == 0)
+ 		m_env_state = EG_DECAY;
+@@ -688,6 +716,8 @@ void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
+ 
+ 	// fetch the appropriate 6-bit rate value from the cache
+ 	uint32_t rate = m_cache.eg_rate[m_env_state];
++	if (rate < 2)
++		return;
+ 
+ 	// compute the rate shift value; this is the shift needed to
+ 	// apply to the env_counter such that it becomes a 5.11 fixed
+@@ -718,7 +748,7 @@ void fm_operator<RegisterType>::clock_envelope(uint32_t env_counter)
+ 	else
+ 	{
+ 		// non-SSG-EG cases just apply the increment
+-		if (!m_regs.op_ssg_eg_enable(m_opoffs))
++		if (!(RegisterType::EG_HAS_SSG && m_cache.ssg_eg_enable))
+ 			m_env_attenuation += increment;
+ 
+ 		// SSG-EG only applies if less than mid-point, and then at 4x
+@@ -752,12 +782,23 @@ void fm_operator<RegisterType>::clock_phase(int32_t lfo_raw_pm)
+ 	// read from the cache, or recalculate if PM active
+ 	uint32_t phase_step = m_cache.phase_step;
+ 	if (phase_step == opdata_cache::PHASE_STEP_DYNAMIC)
+-		phase_step = m_regs.compute_phase_step(m_choffs, m_opoffs, m_cache, lfo_raw_pm);
++		phase_step = m_regs->compute_phase_step(m_choffs, m_opoffs, m_cache, lfo_raw_pm);
+ 
+ 	// finally apply the step to the current phase value
+ 	m_phase += phase_step;
+ }
+ 
++template<class RegisterType>
++void fm_operator<RegisterType>::clock_phase_half(int32_t lfo_raw_pm)
++{
++	uint32_t phase_step = m_cache.phase_step;
++	if (phase_step == opdata_cache::PHASE_STEP_DYNAMIC)
++		phase_step = m_regs->compute_phase_step(m_choffs, m_opoffs, m_cache, lfo_raw_pm);
++
++	// advance phase by 2 ticks in half-rate mode so FM pitch remains unchanged
++	m_phase += phase_step << 1;
++}
++
+ 
+ //-------------------------------------------------
+ //  envelope_attenuation - return the effective
+@@ -774,7 +815,7 @@ uint32_t fm_operator<RegisterType>::envelope_attenuation(uint32_t am_offset) con
+ 		result = (0x200 - result) & 0x3ff;
+ 
+ 	// add in LFO AM modulation
+-	if (m_regs.op_lfo_am_enable(m_opoffs))
++	if (am_offset != 0 && m_cache.am_enable)
+ 		result += am_offset;
+ 
+ 	// add in total level and KSL from the cache
+@@ -795,14 +836,19 @@ uint32_t fm_operator<RegisterType>::envelope_attenuation(uint32_t am_offset) con
+ //-------------------------------------------------
+ 
+ template<class RegisterType>
+-fm_channel<RegisterType>::fm_channel(fm_engine_base<RegisterType> &owner, uint32_t choffs) :
+-	m_choffs(choffs),
+-	m_feedback{ 0, 0 },
+-	m_feedback_in(0),
+-	m_op{ nullptr, nullptr, nullptr, nullptr },
+-	m_regs(owner.regs()),
+-	m_owner(owner)
++fm_channel<RegisterType>::fm_channel(fm_engine_base<RegisterType> &owner, uint32_t choffs)
+ {
++	init(owner, choffs);
++}
++
++template<class RegisterType>
++void fm_channel<RegisterType>::init(fm_engine_base<RegisterType> &owner, uint32_t choffs)
++{
++	m_choffs = choffs;
++	m_op.fill(nullptr);
++	m_regs = &owner.regs();
++	m_owner = &owner;
++	reset();
+ }
+ 
+ 
+@@ -846,7 +892,7 @@ void fm_channel<RegisterType>::keyonoff(uint32_t states, keyon_type type, uint32
+ 	if (debug::LOG_KEYON_EVENTS && ((debug::GLOBAL_FM_CHANNEL_MASK >> chnum) & 1) != 0)
+ 		for (uint32_t opnum = 0; opnum < m_op.size(); opnum++)
+ 			if (m_op[opnum] != nullptr)
+-				debug::log_keyon("%c%s\n", bitfield(states, opnum) ? '+' : '-', m_regs.log_keyon(m_choffs, m_op[opnum]->opoffs()).c_str());
++				debug::log_keyon("%c%s\n", bitfield(states, opnum) ? '+' : '-', m_regs->log_keyon(m_choffs, m_op[opnum]->opoffs()).c_str());
+ }
+ 
+ 
+@@ -868,6 +914,15 @@ bool fm_channel<RegisterType>::prepare()
+ 	return (active_mask != 0);
+ }
+ 
++template<class RegisterType>
++bool fm_channel<RegisterType>::is_active() const
++{
++	for (uint32_t opnum = 0; opnum < m_op.size(); opnum++)
++		if (m_op[opnum] != nullptr && m_op[opnum]->is_active())
++			return true;
++	return false;
++}
++
+ 
+ //-------------------------------------------------
+ //  clock - master clock of all operators
+@@ -883,23 +938,17 @@ void fm_channel<RegisterType>::clock(uint32_t env_counter, int32_t lfo_raw_pm)
+ 	for (uint32_t opnum = 0; opnum < m_op.size(); opnum++)
+ 		if (m_op[opnum] != nullptr)
+ 			m_op[opnum]->clock(env_counter, lfo_raw_pm);
++}
+ 
+-/*
+-useful temporary code for envelope debugging
+-if (m_choffs == 0x101)
++template<class RegisterType>
++void fm_channel<RegisterType>::clock_half(bool do_env, uint32_t env_arg, int32_t lfo_raw_pm)
+ {
++	m_feedback[0] = m_feedback[1];
++	m_feedback[1] = m_feedback_in;
++
+ 	for (uint32_t opnum = 0; opnum < m_op.size(); opnum++)
+-	{
+-		auto &op = *m_op[((opnum & 1) << 1) | ((opnum >> 1) & 1)];
+-		printf(" %c%03X%c%c ",
+-			"PADSRV"[op.debug_eg_state()],
+-			op.debug_eg_attenuation(),
+-			op.debug_ssg_inverted() ? '-' : '+',
+-			m_regs.op_ssg_eg_enable(op.opoffs()) ? '0' + m_regs.op_ssg_eg_mode(op.opoffs()) : ' ');
+-	}
+-printf(" -- ");
+-}
+-*/
++		if (m_op[opnum] != nullptr)
++			m_op[opnum]->clock_half(do_env, env_arg, lfo_raw_pm);
+ }
+ 
+ 
+@@ -918,11 +967,11 @@ void fm_channel<RegisterType>::output_2op(output_data &output, uint32_t rshift,
+ 	assert(m_op[1] != nullptr);
+ 
+ 	// AM amount is the same across all operators; compute it once
+-	uint32_t am_offset = m_regs.lfo_am_offset(m_choffs);
++	uint32_t am_offset = m_regs->lfo_am_offset(m_choffs);
+ 
+ 	// operator 1 has optional self-feedback
+ 	int32_t opmod = 0;
+-	uint32_t feedback = m_regs.ch_feedback(m_choffs);
++	uint32_t feedback = m_regs->ch_feedback(m_choffs);
+ 	if (feedback != 0)
+ 		opmod = (m_feedback[0] + m_feedback[1]) >> (10 - feedback);
+ 
+@@ -931,14 +980,14 @@ void fm_channel<RegisterType>::output_2op(output_data &output, uint32_t rshift,
+ 
+ 	// now that the feedback has been computed, skip the rest if all volumes
+ 	// are clear; no need to do all this work for nothing
+-	if (m_regs.ch_output_any(m_choffs) == 0)
++	if (m_regs->ch_output_any(m_choffs) == 0)
+ 		return;
+ 
+ 	// Algorithms for two-operator case:
+ 	//    0: O1 -> O2 -> out
+ 	//    1: (O1 + O2) -> out
+ 	int32_t result;
+-	if (bitfield(m_regs.ch_algorithm(m_choffs), 0) == 0)
++	if (bitfield(m_regs->ch_algorithm(m_choffs), 0) == 0)
+ 	{
+ 		// some OPL chips use the previous sample for modulation instead of
+ 		// the current sample
+@@ -975,11 +1024,11 @@ void fm_channel<RegisterType>::output_4op(output_data &output, uint32_t rshift,
+ 	assert(m_op[3] != nullptr);
+ 
+ 	// AM amount is the same across all operators; compute it once
+-	uint32_t am_offset = m_regs.lfo_am_offset(m_choffs);
++	uint32_t am_offset = m_regs->lfo_am_offset(m_choffs);
+ 
+ 	// operator 1 has optional self-feedback
+ 	int32_t opmod = 0;
+-	uint32_t feedback = m_regs.ch_feedback(m_choffs);
++	uint32_t feedback = m_regs->ch_feedback(m_choffs);
+ 	if (feedback != 0)
+ 		opmod = (m_feedback[0] + m_feedback[1]) >> (10 - feedback);
+ 
+@@ -988,90 +1037,110 @@ void fm_channel<RegisterType>::output_4op(output_data &output, uint32_t rshift,
+ 
+ 	// now that the feedback has been computed, skip the rest if all volumes
+ 	// are clear; no need to do all this work for nothing
+-	if (m_regs.ch_output_any(m_choffs) == 0)
++	if (m_regs->ch_output_any(m_choffs) == 0)
+ 		return;
+ 
+-	// OPM/OPN offer 8 different connection algorithms for 4 operators,
+-	// and OPL3 offers 4 more, which we designate here as 8-11.
+-	//
+-	// The operators are computed in order, with the inputs pulled from
+-	// an array of values (opout) that is populated as we go:
+-	//    0 = 0
+-	//    1 = O1
+-	//    2 = O2
+-	//    3 = O3
+-	//    4 = (O4)
+-	//    5 = O1+O2
+-	//    6 = O1+O3
+-	//    7 = O2+O3
+-	//
+-	// The s_algorithm_ops table describes the inputs and outputs of each
+-	// algorithm as follows:
+-	//
+-	//      ---------x use opout[x] as operator 2 input
+-	//      ------xxx- use opout[x] as operator 3 input
+-	//      ---xxx---- use opout[x] as operator 4 input
+-	//      --x------- include opout[1] in final sum
+-	//      -x-------- include opout[2] in final sum
+-	//      x--------- include opout[3] in final sum
+-	#define ALGORITHM(op2in, op3in, op4in, op1out, op2out, op3out) \
+-		((op2in) | ((op3in) << 1) | ((op4in) << 4) | ((op1out) << 7) | ((op2out) << 8) | ((op3out) << 9))
+-	static uint16_t const s_algorithm_ops[8+4] =
++	// Fast direct dispatch over FM algorithms without stack opout[8] / s_algorithm_ops bitfields
++	uint32_t alg = m_regs->ch_algorithm(m_choffs);
++	int32_t result = 0;
++	switch (alg)
+ 	{
+-		ALGORITHM(1,2,3, 0,0,0),    //  0: O1 -> O2 -> O3 -> O4 -> out (O4)
+-		ALGORITHM(0,5,3, 0,0,0),    //  1: (O1 + O2) -> O3 -> O4 -> out (O4)
+-		ALGORITHM(0,2,6, 0,0,0),    //  2: (O1 + (O2 -> O3)) -> O4 -> out (O4)
+-		ALGORITHM(1,0,7, 0,0,0),    //  3: ((O1 -> O2) + O3) -> O4 -> out (O4)
+-		ALGORITHM(1,0,3, 0,1,0),    //  4: ((O1 -> O2) + (O3 -> O4)) -> out (O2+O4)
+-		ALGORITHM(1,1,1, 0,1,1),    //  5: ((O1 -> O2) + (O1 -> O3) + (O1 -> O4)) -> out (O2+O3+O4)
+-		ALGORITHM(1,0,0, 0,1,1),    //  6: ((O1 -> O2) + O3 + O4) -> out (O2+O3+O4)
+-		ALGORITHM(0,0,0, 1,1,1),    //  7: (O1 + O2 + O3 + O4) -> out (O1+O2+O3+O4)
+-		ALGORITHM(1,2,3, 0,0,0),    //  8: O1 -> O2 -> O3 -> O4 -> out (O4)         [same as 0]
+-		ALGORITHM(0,2,3, 1,0,0),    //  9: (O1 + (O2 -> O3 -> O4)) -> out (O1+O4)   [unique]
+-		ALGORITHM(1,0,3, 0,1,0),    // 10: ((O1 -> O2) + (O3 -> O4)) -> out (O2+O4) [same as 4]
+-		ALGORITHM(0,2,0, 1,0,1)     // 11: (O1 + (O2 -> O3) + O4) -> out (O1+O3+O4) [unique]
+-	};
+-	uint32_t algorithm_ops = s_algorithm_ops[m_regs.ch_algorithm(m_choffs)];
+-
+-	// populate the opout table
+-	int16_t opout[8];
+-	opout[0] = 0;
+-	opout[1] = op1value;
+-
+-	// compute the 14-bit volume/value of operator 2
+-	opmod = opout[bitfield(algorithm_ops, 0, 1)] >> 1;
+-	opout[2] = m_op[1]->compute_volume(m_op[1]->phase() + opmod, am_offset);
+-	opout[5] = opout[1] + opout[2];
+-
+-	// compute the 14-bit volume/value of operator 3
+-	opmod = opout[bitfield(algorithm_ops, 1, 3)] >> 1;
+-	opout[3] = m_op[2]->compute_volume(m_op[2]->phase() + opmod, am_offset);
+-	opout[6] = opout[1] + opout[3];
+-	opout[7] = opout[2] + opout[3];
+-
+-	// compute the 14-bit volume/value of operator 4; this could be a noise
+-	// value on the OPM; all algorithms consume OP4 output at a minimum
+-	int32_t result;
+-	if (m_regs.noise_enable() && m_choffs == 7)
+-		result = m_op[3]->compute_noise_volume(am_offset);
+-	else
+-	{
+-		opmod = opout[bitfield(algorithm_ops, 4, 3)] >> 1;
+-		result = m_op[3]->compute_volume(m_op[3]->phase() + opmod, am_offset);
++		default:
++		case 0: // O1 -> O2 -> O3 -> O4 -> out (also OPL alg 8)
++		case 8:
++		{
++			int32_t op2 = m_op[1]->compute_volume(m_op[1]->phase() + (op1value >> 1), am_offset);
++			int32_t op3 = m_op[2]->compute_volume(m_op[2]->phase() + (op2 >> 1), am_offset);
++			result = m_op[3]->compute_volume(m_op[3]->phase() + (op3 >> 1), am_offset) >> rshift;
++			break;
++		}
++		case 1: // (O1 + O2) -> O3 -> O4 -> out
++		{
++			int32_t op2 = m_op[1]->compute_volume(m_op[1]->phase(), am_offset);
++			int32_t op3 = m_op[2]->compute_volume(m_op[2]->phase() + ((op1value + op2) >> 1), am_offset);
++			result = m_op[3]->compute_volume(m_op[3]->phase() + (op3 >> 1), am_offset) >> rshift;
++			break;
++		}
++		case 2: // (O1 + (O2 -> O3)) -> O4 -> out
++		{
++			int32_t op2 = m_op[1]->compute_volume(m_op[1]->phase(), am_offset);
++			int32_t op3 = m_op[2]->compute_volume(m_op[2]->phase() + (op2 >> 1), am_offset);
++			result = m_op[3]->compute_volume(m_op[3]->phase() + ((op1value + op3) >> 1), am_offset) >> rshift;
++			break;
++		}
++		case 3: // ((O1 -> O2) + O3) -> O4 -> out
++		{
++			int32_t op2 = m_op[1]->compute_volume(m_op[1]->phase() + (op1value >> 1), am_offset);
++			int32_t op3 = m_op[2]->compute_volume(m_op[2]->phase(), am_offset);
++			result = m_op[3]->compute_volume(m_op[3]->phase() + ((op2 + op3) >> 1), am_offset) >> rshift;
++			break;
++		}
++		case 4: // ((O1 -> O2) + (O3 -> O4)) -> out (also OPL alg 10)
++		case 10:
++		{
++			int32_t op2 = m_op[1]->compute_volume(m_op[1]->phase() + (op1value >> 1), am_offset);
++			int32_t op3 = m_op[2]->compute_volume(m_op[2]->phase(), am_offset);
++			int32_t op4 = m_op[3]->compute_volume(m_op[3]->phase() + (op3 >> 1), am_offset);
++			int32_t clipmin = -clipmax - 1;
++			result = clamp((op4 >> rshift) + (op2 >> rshift), clipmin, clipmax);
++			break;
++		}
++		case 5: // ((O1 -> O2) + (O1 -> O3) + (O1 -> O4)) -> out
++		{
++			int32_t mod1 = op1value >> 1;
++			int32_t op2 = m_op[1]->compute_volume(m_op[1]->phase() + mod1, am_offset);
++			int32_t op3 = m_op[2]->compute_volume(m_op[2]->phase() + mod1, am_offset);
++			int32_t op4 = m_op[3]->compute_volume(m_op[3]->phase() + mod1, am_offset);
++			int32_t clipmin = -clipmax - 1;
++			result = clamp((op4 >> rshift) + (op2 >> rshift), clipmin, clipmax);
++			result = clamp(result + (op3 >> rshift), clipmin, clipmax);
++			break;
++		}
++		case 6: // ((O1 -> O2) + O3 + O4) -> out
++		{
++			int32_t op2 = m_op[1]->compute_volume(m_op[1]->phase() + (op1value >> 1), am_offset);
++			int32_t op3 = m_op[2]->compute_volume(m_op[2]->phase(), am_offset);
++			int32_t op4 = m_op[3]->compute_volume(m_op[3]->phase(), am_offset);
++			int32_t clipmin = -clipmax - 1;
++			result = clamp((op4 >> rshift) + (op2 >> rshift), clipmin, clipmax);
++			result = clamp(result + (op3 >> rshift), clipmin, clipmax);
++			break;
++		}
++		case 7: // (O1 + O2 + O3 + O4) -> out
++		{
++			int32_t op2 = m_op[1]->compute_volume(m_op[1]->phase(), am_offset);
++			int32_t op3 = m_op[2]->compute_volume(m_op[2]->phase(), am_offset);
++			int32_t op4 = m_op[3]->compute_volume(m_op[3]->phase(), am_offset);
++			int32_t clipmin = -clipmax - 1;
++			result = clamp((op4 >> rshift) + (op1value >> rshift), clipmin, clipmax);
++			result = clamp(result + (op2 >> rshift), clipmin, clipmax);
++			result = clamp(result + (op3 >> rshift), clipmin, clipmax);
++			break;
++		}
++		case 9: // OPL alg 9: (O1 + (O2 -> O3 -> O4)) -> out
++		{
++			int32_t op2 = m_op[1]->compute_volume(m_op[1]->phase(), am_offset);
++			int32_t op3 = m_op[2]->compute_volume(m_op[2]->phase() + (op2 >> 1), am_offset);
++			int32_t op4 = m_op[3]->compute_volume(m_op[3]->phase() + (op3 >> 1), am_offset);
++			int32_t clipmin = -clipmax - 1;
++			result = clamp((op4 >> rshift) + (op1value >> rshift), clipmin, clipmax);
++			break;
++		}
++		case 11: // OPL alg 11: (O1 + (O2 -> O3) + O4) -> out
++		{
++			int32_t op2 = m_op[1]->compute_volume(m_op[1]->phase(), am_offset);
++			int32_t op3 = m_op[2]->compute_volume(m_op[2]->phase() + (op2 >> 1), am_offset);
++			int32_t op4 = m_op[3]->compute_volume(m_op[3]->phase(), am_offset);
++			int32_t clipmin = -clipmax - 1;
++			result = clamp((op4 >> rshift) + (op1value >> rshift), clipmin, clipmax);
++			result = clamp(result + (op3 >> rshift), clipmin, clipmax);
++			break;
++		}
+ 	}
+-	result >>= rshift;
+-
+-	// optionally add OP1, OP2, OP3
+-	int32_t clipmin = -clipmax - 1;
+-	if (bitfield(algorithm_ops, 7) != 0)
+-		result = clamp(result + (opout[1] >> rshift), clipmin, clipmax);
+-	if (bitfield(algorithm_ops, 8) != 0)
+-		result = clamp(result + (opout[2] >> rshift), clipmin, clipmax);
+-	if (bitfield(algorithm_ops, 9) != 0)
+-		result = clamp(result + (opout[3] >> rshift), clipmin, clipmax);
+ 
+ 	// add to the output
+-	add_to_output(m_choffs, output, result);
++	if (result != 0)
++		add_to_output(m_choffs, output, result);
+ }
+ 
+ 
+@@ -1085,7 +1154,7 @@ template<class RegisterType>
+ void fm_channel<RegisterType>::output_rhythm_ch6(output_data &output, uint32_t rshift, int32_t clipmax) const
+ {
+ 	// AM amount is the same across all operators; compute it once
+-	uint32_t am_offset = m_regs.lfo_am_offset(m_choffs);
++	uint32_t am_offset = m_regs->lfo_am_offset(m_choffs);
+ 
+ 	// Bass Drum: this uses operators 12 and 15 (i.e., channel 6)
+ 	// in an almost-normal way, except that if the algorithm is 1,
+@@ -1093,7 +1162,7 @@ void fm_channel<RegisterType>::output_rhythm_ch6(output_data &output, uint32_t r
+ 
+ 	// operator 1 has optional self-feedback
+ 	int32_t opmod = 0;
+-	uint32_t feedback = m_regs.ch_feedback(m_choffs);
++	uint32_t feedback = m_regs->ch_feedback(m_choffs);
+ 	if (feedback != 0)
+ 		opmod = (m_feedback[0] + m_feedback[1]) >> (10 - feedback);
+ 
+@@ -1101,7 +1170,7 @@ void fm_channel<RegisterType>::output_rhythm_ch6(output_data &output, uint32_t r
+ 	int32_t opout1 = m_feedback_in = m_op[0]->compute_volume(m_op[0]->phase() + opmod, am_offset);
+ 
+ 	// compute the 14-bit volume/value of operator 2, which is the result
+-	opmod = bitfield(m_regs.ch_algorithm(m_choffs), 0) ? 0 : (opout1 >> 1);
++	opmod = bitfield(m_regs->ch_algorithm(m_choffs), 0) ? 0 : (opout1 >> 1);
+ 	int32_t result = m_op[1]->compute_volume(m_op[1]->phase() + opmod, am_offset) >> rshift;
+ 
+ 	// add to the output
+@@ -1120,8 +1189,8 @@ template<class RegisterType>
+ void fm_channel<RegisterType>::output_rhythm_ch7(uint32_t phase_select, output_data &output, uint32_t rshift, int32_t clipmax) const
+ {
+ 	// AM amount is the same across all operators; compute it once
+-	uint32_t am_offset = m_regs.lfo_am_offset(m_choffs);
+-	uint32_t noise_state = bitfield(m_regs.noise_state(), 0);
++	uint32_t am_offset = m_regs->lfo_am_offset(m_choffs);
++	uint32_t noise_state = bitfield(m_regs->noise_state(), 0);
+ 
+ 	// High Hat: this uses the envelope from operator 13 (channel 7),
+ 	// and a combination of noise and the operator 13/17 phase select
+@@ -1151,7 +1220,7 @@ template<class RegisterType>
+ void fm_channel<RegisterType>::output_rhythm_ch8(uint32_t phase_select, output_data &output, uint32_t rshift, int32_t clipmax) const
+ {
+ 	// AM amount is the same across all operators; compute it once
+-	uint32_t am_offset = m_regs.lfo_am_offset(m_choffs);
++	uint32_t am_offset = m_regs->lfo_am_offset(m_choffs);
+ 
+ 	// Tom Tom: this is just a single operator processed normally
+ 	int32_t result = m_op[0]->compute_volume(m_op[0]->phase(), am_offset) >> rshift;
+@@ -1195,11 +1264,11 @@ fm_engine_base<RegisterType>::fm_engine_base(ymfm_interface &intf) :
+ 
+ 	// create the channels
+ 	for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
+-		m_channel[chnum] = std::make_unique<fm_channel<RegisterType>>(*this, RegisterType::channel_offset(chnum));
++		m_channel[chnum].init(*this, RegisterType::channel_offset(chnum));
+ 
+ 	// create the operators
+ 	for (uint32_t opnum = 0; opnum < OPERATORS; opnum++)
+-		m_operator[opnum] = std::make_unique<fm_operator<RegisterType>>(*this, RegisterType::operator_offset(opnum));
++		m_operator[opnum].init(*this, RegisterType::operator_offset(opnum));
+ 
+ #if (YMFM_DEBUG_LOG_WAVFILES)
+ 	for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
+@@ -1230,11 +1299,14 @@ void fm_engine_base<RegisterType>::reset()
+ 
+ 	// reset the channels
+ 	for (auto &chan : m_channel)
+-		chan->reset();
++		chan.reset();
+ 
+ 	// reset the operators
+ 	for (auto &op : m_operator)
+-		op->reset();
++		op.reset();
++
++	m_active_channels = 0;
++	m_modified_channels = ALL_CHANNELS;
+ }
+ 
+ 
+@@ -1260,11 +1332,11 @@ void fm_engine_base<RegisterType>::save_restore(ymfm_saved_state &state)
+ 
+ 	// save channel data
+ 	for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
+-		m_channel[chnum]->save_restore(state);
++		m_channel[chnum].save_restore(state);
+ 
+ 	// save operator data
+ 	for (uint32_t opnum = 0; opnum < OPERATORS; opnum++)
+-		m_operator[opnum]->save_restore(state);
++		m_operator[opnum].save_restore(state);
+ 
+ 	// invalidate any caches
+ 	invalidate_caches();
+@@ -1282,23 +1354,39 @@ uint32_t fm_engine_base<RegisterType>::clock(uint32_t chanmask)
+ 	// update the clock counter
+ 	m_total_clocks++;
+ 
+-	// if something was modified, prepare
+-	// also prepare every 4k samples to catch ending notes
+-	if (m_modified_channels != 0 || m_prepare_count++ >= 4096)
++	// prepare only modified channels on writes, or sweep active channels periodically
++	if (m_modified_channels != 0)
+ 	{
+-		// reassign operators to channels if dynamic
+ 		if (RegisterType::DYNAMIC_OPS)
+ 			assign_operators();
+ 
+-		// call each channel to prepare
+-		m_active_channels = 0;
+-		for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
+-			if (bitfield(chanmask, chnum))
+-				if (m_channel[chnum]->prepare())
+-					m_active_channels |= 1 << chnum;
+-
+-		// reset the modified channels and prepare count
+-		m_modified_channels = m_prepare_count = 0;
++		uint32_t dirty = m_modified_channels & chanmask;
++		while (dirty != 0)
++		{
++			uint32_t chnum = uint32_t(__builtin_ctz(dirty));
++			dirty &= dirty - 1u;
++			uint32_t chbit = 1u << chnum;
++			if (m_channel[chnum].prepare())
++				m_active_channels |= chbit;
++			else
++				m_active_channels &= ~chbit;
++		}
++		m_modified_channels &= ~chanmask;
++		if (RegisterType::CSM_TRIGGER_MASK && m_regs.csm())
++			m_modified_channels |= RegisterType::CSM_TRIGGER_MASK;
++		m_prepare_count = 0;
++	}
++	else if (m_prepare_count++ >= 512)
++	{
++		uint32_t active = m_active_channels & chanmask;
++		while (active != 0)
++		{
++			uint32_t chnum = uint32_t(__builtin_ctz(active));
++			active &= active - 1u;
++			if (!m_channel[chnum].is_active())
++				m_active_channels &= ~(1u << chnum);
++		}
++		m_prepare_count = 0;
+ 	}
+ 
+ 	// if the envelope clock divider is 1, just increment by 4;
+@@ -1311,15 +1399,87 @@ uint32_t fm_engine_base<RegisterType>::clock(uint32_t chanmask)
+ 	// clock the noise generator
+ 	int32_t lfo_raw_pm = m_regs.clock_noise_and_lfo();
+ 
+-	// now update the state of all the channels and operators
+-	for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
+-		if (bitfield(chanmask, chnum))
+-			m_channel[chnum]->clock(m_env_counter, lfo_raw_pm);
++	// now update the state of all active channels and operators
++	uint32_t active = chanmask & m_active_channels;
++	while (active != 0)
++	{
++		uint32_t chnum = uint32_t(__builtin_ctz(active));
++		active &= active - 1u;
++		m_channel[chnum].clock(m_env_counter, lfo_raw_pm);
++	}
+ 
+ 	// return the envelope counter as it is used to clock ADPCM-A
+ 	return m_env_counter;
+ }
+ 
++template<class RegisterType>
++uint32_t fm_engine_base<RegisterType>::clock_half_rate(uint32_t chanmask)
++{
++	m_total_clocks += 2;
++
++	if (m_modified_channels != 0)
++	{
++		if (RegisterType::DYNAMIC_OPS)
++			assign_operators();
++
++		uint32_t dirty = m_modified_channels & chanmask;
++		while (dirty != 0)
++		{
++			uint32_t chnum = uint32_t(__builtin_ctz(dirty));
++			dirty &= dirty - 1u;
++			uint32_t chbit = 1u << chnum;
++			if (m_channel[chnum].prepare())
++				m_active_channels |= chbit;
++			else
++				m_active_channels &= ~chbit;
++		}
++		m_modified_channels &= ~chanmask;
++		if (RegisterType::CSM_TRIGGER_MASK && m_regs.csm())
++			m_modified_channels |= RegisterType::CSM_TRIGGER_MASK;
++		m_prepare_count = 0;
++	}
++	else if (m_prepare_count++ >= 256)
++	{
++		uint32_t active = m_active_channels & chanmask;
++		while (active != 0)
++		{
++			uint32_t chnum = uint32_t(__builtin_ctz(active));
++			active &= active - 1u;
++			if (!m_channel[chnum].is_active())
++				m_active_channels &= ~(1u << chnum);
++		}
++		m_prepare_count = 0;
++	}
++
++	bool do_env = false;
++	uint32_t env_arg = 0;
++	for (int step = 0; step < 2; step++)
++	{
++		if (RegisterType::EG_CLOCK_DIVIDER == 1)
++			m_env_counter += 4;
++		else if (bitfield(++m_env_counter, 0, 2) == RegisterType::EG_CLOCK_DIVIDER)
++			m_env_counter += 4 - RegisterType::EG_CLOCK_DIVIDER;
++		if (bitfield(m_env_counter, 0, 2) == 0)
++		{
++			do_env = true;
++			env_arg = m_env_counter >> 2;
++		}
++	}
++
++	int32_t lfo_raw_pm = m_regs.clock_noise_and_lfo();
++	lfo_raw_pm = m_regs.clock_noise_and_lfo();
++
++	uint32_t active = chanmask & m_active_channels;
++	while (active != 0)
++	{
++		uint32_t chnum = uint32_t(__builtin_ctz(active));
++		active &= active - 1u;
++		m_channel[chnum].clock_half(do_env, env_arg, lfo_raw_pm);
++	}
++
++	return m_env_counter;
++}
++
+ 
+ //-------------------------------------------------
+ //  output - compute a sum over the relevant
+@@ -1344,8 +1504,8 @@ void fm_engine_base<RegisterType>::output(output_data &output, uint32_t rshift,
+ 		assert(m_regs.noise_enable() == 0);
+ 
+ 		// precompute the operator 13+17 phase selection value
+-		uint32_t op13phase = m_operator[13]->phase();
+-		uint32_t op17phase = m_operator[17]->phase();
++		uint32_t op13phase = m_operator[13].phase();
++		uint32_t op17phase = m_operator[17].phase();
+ 		uint32_t phase_select = (bitfield(op13phase, 2) ^ bitfield(op13phase, 7)) | bitfield(op13phase, 3) | (bitfield(op17phase, 5) ^ bitfield(op17phase, 3));
+ 
+ 		// sum over all the desired channels
+@@ -1356,15 +1516,15 @@ void fm_engine_base<RegisterType>::output(output_data &output, uint32_t rshift,
+ 				auto reference = output;
+ #endif
+ 				if (chnum == 6)
+-					m_channel[chnum]->output_rhythm_ch6(output, rshift, clipmax);
++					m_channel[chnum].output_rhythm_ch6(output, rshift, clipmax);
+ 				else if (chnum == 7)
+-					m_channel[chnum]->output_rhythm_ch7(phase_select, output, rshift, clipmax);
++					m_channel[chnum].output_rhythm_ch7(phase_select, output, rshift, clipmax);
+ 				else if (chnum == 8)
+-					m_channel[chnum]->output_rhythm_ch8(phase_select, output, rshift, clipmax);
+-				else if (m_channel[chnum]->is4op())
+-					m_channel[chnum]->output_4op(output, rshift, clipmax);
++					m_channel[chnum].output_rhythm_ch8(phase_select, output, rshift, clipmax);
++				else if (m_channel[chnum].is4op())
++					m_channel[chnum].output_4op(output, rshift, clipmax);
+ 				else
+-					m_channel[chnum]->output_2op(output, rshift, clipmax);
++					m_channel[chnum].output_2op(output, rshift, clipmax);
+ #if (YMFM_DEBUG_LOG_WAVFILES)
+ 				m_wavfile[chnum].add(output, reference);
+ #endif
+@@ -1372,21 +1532,23 @@ void fm_engine_base<RegisterType>::output(output_data &output, uint32_t rshift,
+ 	}
+ 	else
+ 	{
+-		// sum over all the desired channels
+-		for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
+-			if (bitfield(chanmask, chnum))
+-			{
++		// sum over active desired channels using bit-scan
++		uint32_t out_mask = chanmask;
++		while (out_mask != 0)
++		{
++			uint32_t chnum = uint32_t(__builtin_ctz(out_mask));
++			out_mask &= out_mask - 1u;
+ #if (YMFM_DEBUG_LOG_WAVFILES)
+-				auto reference = output;
++			auto reference = output;
+ #endif
+-				if (m_channel[chnum]->is4op())
+-					m_channel[chnum]->output_4op(output, rshift, clipmax);
+-				else
+-					m_channel[chnum]->output_2op(output, rshift, clipmax);
++			if (m_channel[chnum].is4op())
++				m_channel[chnum].output_4op(output, rshift, clipmax);
++			else
++				m_channel[chnum].output_2op(output, rshift, clipmax);
+ #if (YMFM_DEBUG_LOG_WAVFILES)
+-				m_wavfile[chnum].add(output, reference);
++			m_wavfile[chnum].add(output, reference);
+ #endif
+-			}
++		}
+ 	}
+ }
+ 
+@@ -1408,8 +1570,8 @@ void fm_engine_base<RegisterType>::write(uint16_t regnum, uint8_t data)
+ 		return;
+ 	}
+ 
+-	// for now just mark all channels as modified
+-	m_modified_channels = ALL_CHANNELS;
++	// mark only channels affected by this register write
++	m_modified_channels |= RegisterType::modified_channel_mask(regnum) & ALL_CHANNELS;
+ 
+ 	// most writes are passive, consumed only when needed
+ 	uint32_t keyon_channel;
+@@ -1420,14 +1582,16 @@ void fm_engine_base<RegisterType>::write(uint16_t regnum, uint8_t data)
+ 		if (keyon_channel < CHANNELS)
+ 		{
+ 			// normal channel on/off
+-			m_channel[keyon_channel]->keyonoff(keyon_opmask, KEYON_NORMAL, keyon_channel);
++			m_channel[keyon_channel].keyonoff(keyon_opmask, KEYON_NORMAL, keyon_channel);
++			m_modified_channels |= 1u << keyon_channel;
+ 		}
+ 		else if (CHANNELS >= 9 && keyon_channel == RegisterType::RHYTHM_CHANNEL)
+ 		{
+ 			// special case for the OPL rhythm channels
+-			m_channel[6]->keyonoff(bitfield(keyon_opmask, 4) ? 3 : 0, KEYON_RHYTHM, 6);
+-			m_channel[7]->keyonoff(bitfield(keyon_opmask, 0) | (bitfield(keyon_opmask, 3) << 1), KEYON_RHYTHM, 7);
+-			m_channel[8]->keyonoff(bitfield(keyon_opmask, 2) | (bitfield(keyon_opmask, 1) << 1), KEYON_RHYTHM, 8);
++			m_channel[6].keyonoff(bitfield(keyon_opmask, 4) ? 3 : 0, KEYON_RHYTHM, 6);
++			m_channel[7].keyonoff(bitfield(keyon_opmask, 0) | (bitfield(keyon_opmask, 3) << 1), KEYON_RHYTHM, 7);
++			m_channel[8].keyonoff(bitfield(keyon_opmask, 2) | (bitfield(keyon_opmask, 1) << 1), KEYON_RHYTHM, 8);
++			m_modified_channels |= (0x7u << 6);
+ 		}
+ 	}
+ }
+@@ -1460,7 +1624,7 @@ void fm_engine_base<RegisterType>::assign_operators()
+ 		for (uint32_t index = 0; index < 4; index++)
+ 		{
+ 			uint32_t opnum = bitfield(map.chan[chnum], 8 * index, 8);
+-			m_channel[chnum]->assign(index, (opnum == 0xff) ? nullptr : m_operator[opnum].get());
++			m_channel[chnum].assign(index, (opnum == 0xff) ? nullptr : &m_operator[opnum]);
+ 		}
+ }
+ 
+@@ -1517,7 +1681,7 @@ void fm_engine_base<RegisterType>::engine_timer_expired(uint32_t tnum)
+ 		for (uint32_t chnum = 0; chnum < CHANNELS; chnum++)
+ 			if (bitfield(RegisterType::CSM_TRIGGER_MASK, chnum))
+ 			{
+-				m_channel[chnum]->keyonoff(0xf, KEYON_CSM, chnum);
++				m_channel[chnum].keyonoff(0xf, KEYON_CSM, chnum);
+ 				m_modified_channels |= 1 << chnum;
+ 			}
+ 
+diff --git a/src/ymfm_opn.cpp b/src/ymfm_opn.cpp
+index 9a8f5e9..9943377 100644
+--- a/src/ymfm_opn.cpp
++++ b/src/ymfm_opn.cpp
+@@ -340,6 +340,9 @@ void opn_registers_base<IsOpnA>::cache_operator_data(uint32_t choffs, uint32_t o
+ 	cache.eg_rate[EG_DECAY] = effective_rate(op_decay_rate(opoffs) * 2, ksrval);
+ 	cache.eg_rate[EG_SUSTAIN] = effective_rate(op_sustain_rate(opoffs) * 2, ksrval);
+ 	cache.eg_rate[EG_RELEASE] = effective_rate(op_release_rate(opoffs) * 4 + 2, ksrval);
++	cache.am_enable = uint8_t(op_lfo_am_enable(opoffs));
++	cache.ssg_eg_enable = uint8_t(op_ssg_eg_enable(opoffs));
++	cache.ssg_eg_mode = uint8_t(op_ssg_eg_mode(opoffs));
+ }
+ 
+ 
+@@ -513,7 +516,8 @@ template<typename OutputType, int FirstOutput, bool MixTo1>
+ ssg_resampler<OutputType, FirstOutput, MixTo1>::ssg_resampler(ssg_engine &ssg) :
+ 	m_ssg(ssg),
+ 	m_sampindex(0),
+-	m_resampler(&ssg_resampler::resample_nop)
++	m_resampler(&ssg_resampler::resample_nop),
++	m_fast_ssg(false)
+ {
+ 	m_last.clear();
+ }
+@@ -605,18 +609,101 @@ void ssg_resampler<OutputType, FirstOutput, MixTo1>::resample_1_n(OutputType *ou
+ template<typename OutputType, int FirstOutput, bool MixTo1>
+ void ssg_resampler<OutputType, FirstOutput, MixTo1>::resample_2_9(OutputType *output, uint32_t numsamples)
+ {
++	if (m_ssg.overridden())
++	{
++		for (uint32_t samp = 0; samp < numsamples; samp++, output++)
++		{
++			int32_t sum0 = 0, sum1 = 0, sum2 = 0;
++			if (bitfield(m_sampindex, 0) != 0)
++				add_last(sum0, sum1, sum2, 1);
++			clock_and_add(sum0, sum1, sum2, 2);
++			clock_and_add(sum0, sum1, sum2, 2);
++			clock_and_add(sum0, sum1, sum2, 2);
++			clock_and_add(sum0, sum1, sum2, 2);
++			if (bitfield(m_sampindex, 0) == 0)
++				clock_and_add(sum0, sum1, sum2, 1);
++			write_to_output(output, sum0, sum1, sum2, 9);
++		}
++		return;
++	}
++
++	if (m_fast_ssg)
++	{
++		if (!m_ssg.overridden() && m_ssg.all_silent())
++		{
++			for (uint32_t samp = 0; samp < numsamples; samp++, output++)
++			{
++				if (MixTo1)
++				{
++					output->data[FirstOutput] = 0;
++				}
++				else
++				{
++					output->data[FirstOutput + 0] = 0;
++					output->data[FirstOutput + 1] = 0;
++					output->data[FirstOutput + 2] = 0;
++				}
++			}
++			m_last.clear();
++			m_sampindex += numsamples;
++			return;
++		}
++		int32_t cached_mix = MixTo1 ? int32_t((uint32_t(m_last.data[0] + m_last.data[1] + m_last.data[2]) * 43691u) >> 16) : 0;
++		for (uint32_t samp = 0; samp < numsamples; samp++, output++)
++		{
++			if (m_ssg.step_fast_2_9(bitfield(m_sampindex, 0) ? 4u : 5u, m_last) && MixTo1)
++				cached_mix = int32_t((uint32_t(m_last.data[0] + m_last.data[1] + m_last.data[2]) * 43691u) >> 16);
++			if (MixTo1)
++			{
++				output->data[FirstOutput] = cached_mix;
++			}
++			else
++			{
++				output->data[FirstOutput + 0] = m_last.data[0];
++				output->data[FirstOutput + 1] = m_last.data[1];
++				output->data[FirstOutput + 2] = m_last.data[2];
++			}
++			m_sampindex++;
++		}
++		return;
++	}
++
++	if (!m_ssg.overridden() && m_ssg.all_zero_amp() &&
++	    (m_last.data[0] | m_last.data[1] | m_last.data[2]) == 0)
++	{
++		for (uint32_t samp = 0; samp < numsamples; samp++, output++)
++		{
++			m_ssg.step_2_9_silent(bitfield(m_sampindex, 0) ? 4u : 5u);
++			if (MixTo1)
++			{
++				output->data[FirstOutput] = 0;
++			}
++			else
++			{
++				output->data[FirstOutput + 0] = 0;
++				output->data[FirstOutput + 1] = 0;
++				output->data[FirstOutput + 2] = 0;
++			}
++			m_sampindex++;
++		}
++		return;
++	}
++
+ 	for (uint32_t samp = 0; samp < numsamples; samp++, output++)
+ 	{
+-		int32_t sum0 = 0, sum1 = 0, sum2 = 0;
+-		if (bitfield(m_sampindex, 0) != 0)
+-			add_last(sum0, sum1, sum2, 1);
+-		clock_and_add(sum0, sum1, sum2, 2);
+-		clock_and_add(sum0, sum1, sum2, 2);
+-		clock_and_add(sum0, sum1, sum2, 2);
+-		clock_and_add(sum0, sum1, sum2, 2);
+-		if (bitfield(m_sampindex, 0) == 0)
+-			clock_and_add(sum0, sum1, sum2, 1);
+-		write_to_output(output, sum0, sum1, sum2, 9);
++		int32_t sum0, sum1, sum2;
++		m_ssg.step_2_9_sums(bitfield(m_sampindex, 0), m_last, sum0, sum1, sum2);
++		if (MixTo1)
++		{
++			output->data[FirstOutput] = int32_t((uint64_t(uint32_t(sum0 + sum1 + sum2) * 2u) * 159072863ULL) >> 32);
++		}
++		else
++		{
++			output->data[FirstOutput + 0] = int32_t((uint64_t(uint32_t(sum0)) * 477218589ULL) >> 32);
++			output->data[FirstOutput + 1] = int32_t((uint64_t(uint32_t(sum1)) * 477218589ULL) >> 32);
++			output->data[FirstOutput + 2] = int32_t((uint64_t(uint32_t(sum2)) * 477218589ULL) >> 32);
++		}
++		m_sampindex++;
+ 	}
+ }
+ 
+@@ -682,6 +769,8 @@ void ssg_resampler<OutputType, FirstOutput, MixTo1>::resample_nop(OutputType *ou
+ 
+ 
+ 
++#ifndef YMFM_YM2610_ONLY
++
+ //*********************************************************
+ //  YM2203
+ //*********************************************************
+@@ -1830,6 +1919,8 @@ void ymf288::clock_fm_and_adpcm()
+ 
+ 
+ 
++#endif // YMFM_YM2610_ONLY
++
+ //*********************************************************
+ //  YM2610
+ //*********************************************************
+@@ -1860,6 +1951,11 @@ ym2610::ym2610(ymfm_interface &intf, uint8_t channel_mask) :
+ 
+ void ym2610::reset()
+ {
++	m_adpcm_a_dirty = true;
++	m_adpcm_a_nonzero = false;
++	m_half_toggle = 0;
++	m_adpcm_a_div = 0;
++	m_last_fm_only.clear();
+ 	// reset the engines
+ 	m_fm.reset();
+ 	m_ssg.reset();
+@@ -1878,6 +1974,8 @@ void ym2610::reset()
+ 
+ void ym2610::save_restore(ymfm_saved_state &state)
+ {
++	// Cached output is derived state and is deliberately not serialized.
++	m_adpcm_a_dirty = true;
+ 	state.save_restore(m_address);
+ 	state.save_restore(m_eos_status);
+ 	state.save_restore(m_flag_mask);
+@@ -2063,6 +2161,7 @@ void ym2610::write_data_hi(uint8_t data)
+ 	{
+ 		// 100-12F: write to ADPCM-A
+ 		m_adpcm_a.write(m_address & 0x3f, data);
++		m_adpcm_a_dirty = true;
+ 	}
+ 	else
+ 	{
+@@ -2110,12 +2209,24 @@ void ym2610::write(uint32_t offset, uint8_t data)
+ void ym2610::generate(output_data *output, uint32_t numsamples)
+ {
+ 	// FM output is just repeated the prescale number of times
+-	for (uint32_t samp = 0; samp < numsamples; samp++, output++)
++	if (m_fm_samples_per_output == 1)
+ 	{
+-		if ((m_ssg_resampler.sampindex() + samp) % m_fm_samples_per_output == 0)
++		for (uint32_t samp = 0; samp < numsamples; samp++, output++)
++		{
+ 			clock_fm_and_adpcm();
+-		output->data[0] = m_last_fm.data[0];
+-		output->data[1] = m_last_fm.data[1];
++			output->data[0] = m_last_fm.data[0];
++			output->data[1] = m_last_fm.data[1];
++		}
++	}
++	else
++	{
++		for (uint32_t samp = 0; samp < numsamples; samp++, output++)
++		{
++			if ((m_ssg_resampler.sampindex() + samp) % m_fm_samples_per_output == 0)
++				clock_fm_and_adpcm();
++			output->data[0] = m_last_fm.data[0];
++			output->data[1] = m_last_fm.data[1];
++		}
+ 	}
+ 
+ 	// resample the SSG as configured
+@@ -2161,33 +2272,85 @@ void ym2610::update_prescale()
+ 
+ void ym2610::clock_fm_and_adpcm()
+ {
+-	// clock the system
+-	uint32_t env_counter = m_fm.clock(m_fm_mask);
++	if (!m_half_rate)
++	{
++		// clock the system
++		uint32_t env_counter = m_fm.clock(m_fm_mask);
+ 
+-	// clock the ADPCM-A engine on every envelope cycle
+-	if (bitfield(env_counter, 0, 2) == 0)
+-		m_eos_status |= m_adpcm_a.clock(0x3f);
++		// clock the ADPCM-A engine on every envelope cycle
++		if (bitfield(env_counter, 0, 2) == 0 && m_adpcm_a.has_active())
++		{
++			m_eos_status |= m_adpcm_a.clock(0x3f);
++			m_adpcm_a_dirty = true;
++		}
+ 
+-	// clock the ADPCM-B engine every cycle
+-	m_adpcm_b.clock();
++		// clock the ADPCM-B engine every cycle when active
++		if (m_adpcm_b.active())
++			m_adpcm_b.clock();
+ 
+-	// we track the last ADPCM-B EOS value in bit 6 (which is hidden from callers);
+-	// if it changed since the last sample, update the visible EOS state in bit 7
+-	uint8_t live_eos = ((m_adpcm_b.status() & adpcm_b_channel::STATUS_EOS) != 0) ? 0x40 : 0x00;
+-	if (((live_eos ^ m_eos_status) & 0x40) != 0)
+-		m_eos_status = (m_eos_status & ~0xc0) | live_eos | (live_eos << 1);
++		uint8_t live_eos = ((m_adpcm_b.status() & adpcm_b_channel::STATUS_EOS) != 0) ? 0x40 : 0x00;
++		if (((live_eos ^ m_eos_status) & 0x40) != 0)
++			m_eos_status = (m_eos_status & ~0xc0) | live_eos | (live_eos << 1);
+ 
+-	// update the FM content; OPNB is 13-bit with no intermediate clipping
+-	m_fm.output(m_last_fm.clear(), 1, 32767, m_fm_mask);
++		// update the FM content; OPNB is 13-bit with no intermediate clipping
++		m_fm.output(m_last_fm.clear(), 1, 32767, m_fm_mask);
++	}
++	else
++	{
++		m_half_toggle ^= 1u;
++		if (m_half_toggle)
++		{
++			m_fm.clock_half_rate(m_fm_mask);
++			m_fm.output(m_last_fm_only.clear(), 1, 32767, m_fm_mask);
++		}
++		if (++m_adpcm_a_div >= 3u)
++		{
++			m_adpcm_a_div = 0;
++			if (m_adpcm_a.has_active())
++			{
++				m_eos_status |= m_adpcm_a.clock(0x3f);
++				m_adpcm_a_dirty = true;
++			}
++		}
++		if (m_adpcm_b.active())
++			m_adpcm_b.clock();
++
++		uint8_t live_eos = ((m_adpcm_b.status() & adpcm_b_channel::STATUS_EOS) != 0) ? 0x40 : 0x00;
++		if (((live_eos ^ m_eos_status) & 0x40) != 0)
++			m_eos_status = (m_eos_status & ~0xc0) | live_eos | (live_eos << 1);
++
++		m_last_fm = m_last_fm_only;
++	}
+ 
+ 	// mix in the ADPCM and clamp
+-	m_adpcm_a.output(m_last_fm, 0x3f);
+-	m_adpcm_b.output(m_last_fm, 1);
++	if (m_adpcm_a_dirty)
++	{
++		m_cached_adpcm_a.clear();
++		if (m_adpcm_a.has_output())
++		{
++			m_adpcm_a.output(m_cached_adpcm_a, 0x3f);
++			m_adpcm_a_nonzero = (m_cached_adpcm_a.data[0] | m_cached_adpcm_a.data[1]) != 0;
++		}
++		else
++		{
++			m_adpcm_a_nonzero = false;
++		}
++		m_adpcm_a_dirty = false;
++	}
++	if (m_adpcm_a_nonzero)
++	{
++		m_last_fm.data[0] += m_cached_adpcm_a.data[0];
++		m_last_fm.data[1] += m_cached_adpcm_a.data[1];
++	}
++	if (m_adpcm_b.audible())
++		m_adpcm_b.output(m_last_fm, 1);
+ 	m_last_fm.clamp16();
+ }
+ 
+ 
+ 
++#ifndef YMFM_YM2610_ONLY
++
+ //*********************************************************
+ //  YM2612
+ //*********************************************************
+@@ -2482,4 +2645,6 @@ void ymf276::generate(output_data *output, uint32_t numsamples)
+ 	}
+ }
+ 
++#endif // YMFM_YM2610_ONLY
++
+ }
+diff --git a/src/ymfm_opn.h b/src/ymfm_opn.h
+index daed8b0..52d4021 100644
+--- a/src/ymfm_opn.h
++++ b/src/ymfm_opn.h
+@@ -167,6 +167,43 @@ public:
+ 
+ 	// handle writes to the register array
+ 	bool write(uint16_t index, uint8_t data, uint32_t &chan, uint32_t &opmask);
++	static constexpr uint32_t modified_channel_mask(uint16_t regnum)
++	{
++		if (regnum == 0x28)
++			return 0;
++		if (regnum < 0x30)
++			return (regnum >= 0x24 && regnum <= 0x26) ? 0u : ALL_CHANNELS;
++		if ((regnum & 0xf0) >= 0x30 && (regnum & 0xf0) <= 0x90)
++		{
++			uint32_t ch = regnum & 3u;
++			if (ch == 3u)
++				return 0;
++			if (IsOpnA && (regnum & 0x100))
++				ch += 3u;
++			return 1u << ch;
++		}
++		if ((regnum & 0xf0) == 0xa0)
++		{
++			if ((regnum & 0xf8) == 0xa8)
++				return (IsOpnA && (regnum & 0x100)) ? 0u : (1u << 2);
++			uint32_t ch = regnum & 3u;
++			if (ch == 3u)
++				return 0;
++			if (IsOpnA && (regnum & 0x100))
++				ch += 3u;
++			return 1u << ch;
++		}
++		if ((regnum & 0xf8) == 0xb0)
++		{
++			uint32_t ch = regnum & 3u;
++			if (ch == 3u)
++				return 0;
++			if (IsOpnA && (regnum & 0x100))
++				ch += 3u;
++			return 1u << ch;
++		}
++		return 0;
++	}
+ 
+ 	// clock the noise and LFO, if present, returning LFO PM value
+ 	int32_t clock_noise_and_lfo();
+@@ -366,6 +403,7 @@ public:
+ 
+ 	// configure the ratio
+ 	void configure(uint8_t outsamples, uint8_t srcsamples);
++	void set_fast_ssg(bool fast) { m_fast_ssg = fast; }
+ 
+ 	// resample
+ 	void resample(OutputType *output, uint32_t numsamples)
+@@ -411,9 +449,12 @@ private:
+ 	uint32_t m_sampindex;
+ 	resample_func m_resampler;
+ 	ssg_engine::output_data m_last;
++	bool m_fast_ssg;
+ };
+ 
+ 
++#ifndef YMFM_YM2610_ONLY
++
+ // ======================> ym2203
+ 
+ class ym2203
+@@ -640,6 +681,8 @@ protected:
+ };
+ 
+ 
++#endif // YMFM_YM2610_ONLY
++
+ // ======================> ym2610/ym2610b
+ 
+ class ym2610
+@@ -659,6 +702,13 @@ public:
+ 	// configuration
+ 	void ssg_override(ssg_override &intf) { m_ssg.override(intf); }
+ 	void set_fidelity(opn_fidelity fidelity) { m_fidelity = fidelity; update_prescale(); }
++	void set_fast_ssg(bool fast) { m_ssg_resampler.set_fast_ssg(fast); }
++	void set_adpcm_roms(uint8_t const *r0, uint32_t s0, uint8_t const *r1, uint32_t s1)
++	{
++		m_adpcm_a.set_roms(r0, s0, r1, s1);
++		m_adpcm_b.set_roms(r0, s0, r1, s1);
++	}
++	void set_half_rate(bool half) { m_half_rate = half; }
+ 
+ 	// reset
+ 	void reset();
+@@ -710,6 +760,13 @@ protected:
+ 	uint8_t m_eos_status;               // end-of-sample signals
+ 	uint8_t m_flag_mask;                // flag mask control
+ 	fm_engine::output_data m_last_fm;   // last FM output
++	fm_engine::output_data m_cached_adpcm_a; // mix unchanged between ADPCM-A clocks
++	bool m_adpcm_a_dirty = true;
++	bool m_adpcm_a_nonzero = false;
++	bool m_half_rate = false;
++	uint8_t m_half_toggle = 0;
++	uint8_t m_adpcm_a_div = 0;
++	fm_engine::output_data m_last_fm_only{};
+ 	fm_engine m_fm;                     // core FM engine
+ 	ssg_engine m_ssg;                   // core FM engine
+ 	ssg_resampler<output_data, 2, true> m_ssg_resampler; // SSG resampler helper
+@@ -725,6 +782,8 @@ public:
+ };
+ 
+ 
++#ifndef YMFM_YM2610_ONLY
++
+ // ======================> ym2612
+ 
+ class ym2612
+@@ -796,6 +855,8 @@ public:
+ 	void generate(output_data *output, uint32_t numsamples = 1);
+ };
+ 
++#endif // YMFM_YM2610_ONLY
++
+ }
+ 
+ 
+diff --git a/src/ymfm_ssg.cpp b/src/ymfm_ssg.cpp
+index 1c477d0..009e97b 100644
+--- a/src/ymfm_ssg.cpp
++++ b/src/ymfm_ssg.cpp
+@@ -74,7 +74,8 @@ ssg_engine::ssg_engine(ymfm_interface &intf) :
+ 	m_envelope_state(0),
+ 	m_noise_count(0),
+ 	m_noise_state(1),
+-	m_override(nullptr)
++	m_override(nullptr),
++	m_output_dirty(true)
+ {
+ }
+ 
+@@ -102,6 +103,7 @@ void ssg_engine::reset()
+ 	m_envelope_state = 0;
+ 	m_noise_count = 0;
+ 	m_noise_state = 1;
++	m_output_dirty = true;
+ }
+ 
+ 
+@@ -121,25 +123,46 @@ void ssg_engine::save_restore(ymfm_saved_state &state)
+ 	state.save_restore(m_envelope_state);
+ 	state.save_restore(m_noise_count);
+ 	state.save_restore(m_noise_state);
++	m_output_dirty = true;
+ }
+ 
+ 
++static inline int16_t ssg_amplitude(uint32_t volume)
++{
++	// volume to amplitude table, taken from MAME's implementation but biased
++	// so that 0 == 0
++	static int16_t const s_amplitudes[32] =
++	{
++		     0,   32,   78,  141,  178,  222,  262,  306,
++		   369,  441,  509,  585,  701,  836,  965, 1112,
++		  1334, 1595, 1853, 2146, 2576, 3081, 3576, 4135,
++		  5000, 6006, 7023, 8155, 9963,11976,14132,16382
++	};
++	return s_amplitudes[volume];
++}
++
+ //-------------------------------------------------
+ //  clock - master clocking function
+ //-------------------------------------------------
+ 
+-void ssg_engine::clock()
++static inline bool ssg_clock_internal(uint32_t tone_count[3], uint32_t tone_state[3],
++		uint32_t &noise_count, uint32_t &noise_state,
++		uint32_t &envelope_count, uint32_t &envelope_state,
++		ssg_registers const &regs)
+ {
++	bool changed = false;
++
+ 	// clock tones; tone period units are clock/16 but since we run at clock/8
+ 	// that works out for us to toggle the state (50% duty cycle) at twice the
+ 	// programmed period
+ 	for (int chan = 0; chan < 3; chan++)
+ 	{
+-		m_tone_count[chan]++;
+-		if (m_tone_count[chan] >= m_regs.ch_tone_period(chan))
++		tone_count[chan]++;
++		if (tone_count[chan] >= regs.ch_tone_period(chan))
+ 		{
+-			m_tone_state[chan] ^= 1;
+-			m_tone_count[chan] = 0;
++			tone_state[chan] ^= 1;
++			tone_count[chan] = 0;
++			changed = true;
+ 		}
+ 	}
+ 
+@@ -147,64 +170,55 @@ void ssg_engine::clock()
+ 	// our counter needs a right shift prior to compare; note that a period of 0
+ 	// should produce an indentical result to a period of 1, so add a special
+ 	// check against that case
+-	m_noise_count++;
+-	if ((m_noise_count >> 1) >= m_regs.noise_period() && m_noise_count != 1)
++	noise_count++;
++	if ((noise_count >> 1) >= regs.noise_period() && noise_count != 1)
+ 	{
+-		m_noise_state ^= (bitfield(m_noise_state, 0) ^ bitfield(m_noise_state, 3)) << 17;
+-		m_noise_state >>= 1;
+-		m_noise_count = 0;
++		noise_state ^= (bitfield(noise_state, 0) ^ bitfield(noise_state, 3)) << 17;
++		noise_state >>= 1;
++		noise_count = 0;
++		changed = true;
+ 	}
+ 
+ 	// clock envelope; envelope period units are clock/8 (manual says clock/256
+ 	// but that's for all 32 steps)
+-	m_envelope_count++;
+-	if (m_envelope_count >= m_regs.envelope_period())
++	envelope_count++;
++	if (envelope_count >= regs.envelope_period())
+ 	{
+-		m_envelope_state++;
+-		m_envelope_count = 0;
++		envelope_state++;
++		envelope_count = 0;
++		changed = true;
+ 	}
+-}
+-
+ 
+-//-------------------------------------------------
+-//  output - output the current state
+-//-------------------------------------------------
++	return changed;
++}
+ 
+-void ssg_engine::output(output_data &output)
++static inline void ssg_output_internal(ssg_engine::output_data &output,
++		uint32_t const tone_state[3], uint32_t noise_state,
++		uint32_t &envelope_state, ssg_registers const &regs)
+ {
+-	// volume to amplitude table, taken from MAME's implementation but biased
+-	// so that 0 == 0
+-	static int16_t const s_amplitudes[32] =
+-	{
+-		     0,   32,   78,  141,  178,  222,  262,  306,
+-		   369,  441,  509,  585,  701,  836,  965, 1112,
+-		  1334, 1595, 1853, 2146, 2576, 3081, 3576, 4135,
+-		  5000, 6006, 7023, 8155, 9963,11976,14132,16382
+-	};
+-
+ 	// compute the envelope volume
+ 	uint32_t envelope_volume;
+-	if ((m_regs.envelope_hold() | (m_regs.envelope_continue() ^ 1)) && m_envelope_state >= 32)
++	if ((regs.envelope_hold() | (regs.envelope_continue() ^ 1)) && envelope_state >= 32)
+ 	{
+-		m_envelope_state = 32;
+-		envelope_volume = ((m_regs.envelope_attack() ^ m_regs.envelope_alternate()) & m_regs.envelope_continue()) ? 31 : 0;
++		envelope_state = 32;
++		envelope_volume = ((regs.envelope_attack() ^ regs.envelope_alternate()) & regs.envelope_continue()) ? 31 : 0;
+ 	}
+ 	else
+ 	{
+-		uint32_t attack = m_regs.envelope_attack();
+-		if (m_regs.envelope_alternate())
+-			attack ^= bitfield(m_envelope_state, 5);
+-		envelope_volume = (m_envelope_state & 31) ^ (attack ? 0 : 31);
++		uint32_t attack = regs.envelope_attack();
++		if (regs.envelope_alternate())
++			attack ^= bitfield(envelope_state, 5);
++		envelope_volume = (envelope_state & 31) ^ (attack ? 0 : 31);
+ 	}
+ 
+ 	// iterate over channels
+ 	for (int chan = 0; chan < 3; chan++)
+ 	{
+ 		// noise depends on the noise state, which is the LSB of m_noise_state
+-		uint32_t noise_on = m_regs.ch_noise_enable_n(chan) | m_noise_state;
++		uint32_t noise_on = regs.ch_noise_enable_n(chan) | noise_state;
+ 
+ 		// tone depends on the current tone state
+-		uint32_t tone_on = m_regs.ch_tone_enable_n(chan) | m_tone_state[chan];
++		uint32_t tone_on = regs.ch_tone_enable_n(chan) | tone_state[chan];
+ 
+ 		// if neither tone nor noise enabled, return 0
+ 		uint32_t volume;
+@@ -212,21 +226,181 @@ void ssg_engine::output(output_data &output)
+ 			volume = 0;
+ 
+ 		// if the envelope is enabled, use its amplitude
+-		else if (m_regs.ch_envelope_enable(chan))
++		else if (regs.ch_envelope_enable(chan))
+ 			volume = envelope_volume;
+ 
+ 		// otherwise, scale the tone amplitude up to match envelope values
+ 		// according to the datasheet, amplitude 15 maps to envelope 31
+ 		else
+ 		{
+-			volume = m_regs.ch_amplitude(chan) * 2;
++			volume = regs.ch_amplitude(chan) * 2;
+ 			if (volume != 0)
+ 				volume |= 1;
+ 		}
+ 
+ 		// convert to amplitude
+-		output.data[chan] = s_amplitudes[volume];
++		output.data[chan] = ssg_amplitude(volume);
++	}
++}
++
++void ssg_engine::clock()
++{
++	(void)ssg_clock_internal(m_tone_count, m_tone_state, m_noise_count, m_noise_state,
++			m_envelope_count, m_envelope_state, m_regs);
++}
++
++
++//-------------------------------------------------
++//  output - output the current state
++//-------------------------------------------------
++
++void ssg_engine::output(output_data &output)
++{
++	ssg_output_internal(output, m_tone_state, m_noise_state, m_envelope_state, m_regs);
++}
++
++void ssg_engine::step_2_9_sums(uint32_t odd_parity, output_data &last, int32_t &sum0, int32_t &sum1, int32_t &sum2)
++{
++	int32_t s0 = odd_parity ? last.data[0] : 0;
++	int32_t s1 = odd_parity ? last.data[1] : 0;
++	int32_t s2 = odd_parity ? last.data[2] : 0;
++
++	// Clock #1 always refreshes output so register writes take effect cleanly.
++	(void)ssg_clock_internal(m_tone_count, m_tone_state, m_noise_count, m_noise_state,
++			m_envelope_count, m_envelope_state, m_regs);
++	ssg_output_internal(last, m_tone_state, m_noise_state, m_envelope_state, m_regs);
++	s0 += last.data[0] * 2;
++	s1 += last.data[1] * 2;
++	s2 += last.data[2] * 2;
++
++	for (int rep = 0; rep < 3; rep++)
++	{
++		if (ssg_clock_internal(m_tone_count, m_tone_state, m_noise_count, m_noise_state,
++				m_envelope_count, m_envelope_state, m_regs))
++			ssg_output_internal(last, m_tone_state, m_noise_state, m_envelope_state, m_regs);
++		s0 += last.data[0] * 2;
++		s1 += last.data[1] * 2;
++		s2 += last.data[2] * 2;
++	}
++
++	if (!odd_parity)
++	{
++		if (ssg_clock_internal(m_tone_count, m_tone_state, m_noise_count, m_noise_state,
++				m_envelope_count, m_envelope_state, m_regs))
++			ssg_output_internal(last, m_tone_state, m_noise_state, m_envelope_state, m_regs);
++		s0 += last.data[0];
++		s1 += last.data[1];
++		s2 += last.data[2];
++	}
++
++	sum0 = s0;
++	sum1 = s1;
++	sum2 = s2;
++}
++
++void ssg_engine::step_2_9_silent(uint32_t ticks)
++{
++	for (uint32_t t = 0; t < ticks; t++)
++		(void)ssg_clock_internal(m_tone_count, m_tone_state, m_noise_count, m_noise_state,
++				m_envelope_count, m_envelope_state, m_regs);
++}
++
++bool ssg_engine::step_fast_2_9(uint32_t step, output_data &last)
++{
++	bool changed = false;
++
++	for (int chan = 0; chan < 3; chan++)
++	{
++		uint32_t period = m_regs.ch_tone_period(chan);
++		uint32_t cnt = m_tone_count[chan] + step;
++		if (cnt >= period)
++		{
++			if (period > step)
++			{
++				cnt -= period;
++				m_tone_state[chan] ^= 1;
++			}
++			else if (period <= 1)
++			{
++				m_tone_state[chan] ^= (step & 1u);
++				cnt = 0;
++			}
++			else
++			{
++				do
++				{
++					cnt -= period;
++					m_tone_state[chan] ^= 1;
++				}
++				while (cnt >= period);
++			}
++			changed = true;
++		}
++		m_tone_count[chan] = cnt;
++	}
++
++	uint32_t nperiod = m_regs.noise_period() << 1;
++	if (nperiod < 2)
++		nperiod = 2;
++	uint32_t ncnt = m_noise_count + step;
++	if (ncnt >= nperiod)
++	{
++		if (nperiod > step)
++		{
++			ncnt -= nperiod;
++			m_noise_state ^= (bitfield(m_noise_state, 0) ^ bitfield(m_noise_state, 3)) << 17;
++			m_noise_state >>= 1;
++		}
++		else
++		{
++			do
++			{
++				ncnt -= nperiod;
++				m_noise_state ^= (bitfield(m_noise_state, 0) ^ bitfield(m_noise_state, 3)) << 17;
++				m_noise_state >>= 1;
++			}
++			while (ncnt >= nperiod);
++		}
++		changed = true;
++	}
++	m_noise_count = ncnt;
++
++	uint32_t eperiod = m_regs.envelope_period();
++	if (eperiod == 0)
++		eperiod = 1;
++	uint32_t ecnt = m_envelope_count + step;
++	if (ecnt >= eperiod)
++	{
++		if (eperiod > step)
++		{
++			ecnt -= eperiod;
++			m_envelope_state++;
++		}
++		else if (eperiod == 1)
++		{
++			m_envelope_state += step;
++			ecnt = 0;
++		}
++		else
++		{
++			do
++			{
++				ecnt -= eperiod;
++				m_envelope_state++;
++			}
++			while (ecnt >= eperiod);
++		}
++		changed = true;
++	}
++	m_envelope_count = ecnt;
++
++	const bool updated = changed || m_output_dirty;
++	if (updated)
++	{
++		ssg_output_internal(last, m_tone_state, m_noise_state, m_envelope_state, m_regs);
++		m_output_dirty = false;
+ 	}
++	return updated;
+ }
+ 
+ 
+@@ -264,6 +438,7 @@ void ssg_engine::write(uint32_t regnum, uint8_t data)
+ 	// store the raw value to the register array;
+ 	// most writes are passive, consumed only when needed
+ 	m_regs.write(regnum, data);
++	m_output_dirty = true;
+ 
+ 	// writes to the envelope shape register reset the state
+ 	if (regnum == 0x0d)
+diff --git a/src/ymfm_ssg.h b/src/ymfm_ssg.h
+index cb7ec9e..e1b5661 100644
+--- a/src/ymfm_ssg.h
++++ b/src/ymfm_ssg.h
+@@ -117,6 +117,7 @@ public:
+ 
+ 	// direct read/write access
+ 	uint8_t read(uint32_t index) { return m_regdata[index]; }
++	uint8_t read_const(uint32_t index) const { return m_regdata[index]; }
+ 	void write(uint32_t index, uint8_t data) { m_regdata[index] = data; }
+ 
+ 	// system-wide registers
+@@ -173,6 +174,13 @@ public:
+ 	// compute sum of channel outputs
+ 	void output(output_data &output);
+ 
++	// batch-clock 4/5 SSG ticks and accumulate sums for 2:9 resampling
++	void step_2_9_sums(uint32_t odd_parity, output_data &last, int32_t &sum0, int32_t &sum1, int32_t &sum2);
++	void step_2_9_silent(uint32_t ticks);
++
++	// decimated single-step advance per sample for 2:9 resampling on constrained CPUs
++	bool step_fast_2_9(uint32_t step, output_data &last);
++
+ 	// read/write to the SSG registers
+ 	uint8_t read(uint32_t regnum);
+ 	void write(uint32_t regnum, uint8_t data);
+@@ -186,6 +194,22 @@ public:
+ 	// true if we are overridden
+ 	bool overridden() const { return (m_override != nullptr); }
+ 
++	// true if all three channels are currently disabled or fixed at amplitude 0
++	bool all_silent() const
++	{
++		if ((m_regs.read_const(0x07) & 0x3fu) == 0x3fu)
++			return true;
++		return all_zero_amp();
++	}
++
++	// true if all three channels output 0 amplitude regardless of mixer bits
++	bool all_zero_amp() const
++	{
++		return ((m_regs.read_const(0x08) & 0x1fu) |
++		        (m_regs.read_const(0x09) & 0x1fu) |
++		        (m_regs.read_const(0x0a) & 0x1fu)) == 0u;
++	}
++
+ 	// indicate the prescale has changed
+ 	void prescale_changed() { if (m_override != nullptr) m_override->ssg_prescale_changed(); }
+ 
+@@ -200,6 +224,7 @@ private:
+ 	uint32_t m_noise_state;                 // current noise state
+ 	ssg_registers m_regs;                   // registers
+ 	ssg_override *m_override;               // override interface
++	bool m_output_dirty;                    // registers modified since last output
+ };
+ 
+ }

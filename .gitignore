@@ -33,7 +33,13 @@ SD-PRONTO*/
 *.a
 *.map
 *.smdh
+*.bnr
 *.bann
+*.t3x
+*.shbin
+entries.txt
+hot.txt
+arm11/
 # Local development and test outputs
 *.log
 *.dmp

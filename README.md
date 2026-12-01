@@ -2,54 +2,61 @@
 
 [Português (Brasil)](README.pt-BR.md)
 
-An unofficial, community-developed port of the Metal Slug (1996) static recompilation project, optimized for the original Nintendo 3DS. Based on [sp00nznet/metalslug](https://github.com/sp00nznet/metalslug) and NeoGeoRecomp.
+An unofficial, community-developed static recompilation port of Metal Slug (1996, Neo Geo MVS) for the original Nintendo 3DS (`ARM11 MPCore @ 268 MHz`, no overclock). Based on [sp00nznet/metalslug](https://github.com/sp00nznet/metalslug) and [NeoGeoRecomp](https://github.com/sp00nznet/neogeorecomp).
 
-> **Publication in progress:** this repository currently documents the locally developed port. The reviewed source tree and reproducible Nintendo 3DS build instructions have not yet been uploaded. There is no playable download here yet.
+> **Bring-Your-Own-ROM source distribution:** This repository contains the reviewed source code, static recompilers, submodule patches, original UI artwork, and reproducible Linux build scripts. No commercial ROMs, BIOS files, ROM-derived C files, or compiled `.cia`/`.3dsx` binaries are distributed here.
 
-## Features
+## Highlights
 
-- Static recompilation of Motorola 68000 and Z80 code to native ARM11 executables, with fallback paths.
-- PICA200 hardware-accelerated sprites through Citro2D.
-- Original 320 × 224 pixel-perfect image, centered on the 400 × 240 top screen.
-- YM2610 sound synthesis with Core 1 offload and OpenDSP/NDSP output.
-- No overclock required.
-- CIA and 3DSX builds generated locally from your own ROM dumps.
+- **Stable physical baseline (`V9.1-HardwareFix`):** Citro2D hardware-accelerated sprite & FIX composition, `320 × 224` Pixel Perfect `1:1` centered on `400 × 240`, double buffering, fixed `Frame Skip 1`, and Core 1 `OpenDSP/NDSP` audio.
+- **Motorola 68000 ARM11 pipeline:** hot/cold code generation (`mslug_recomp --hot`), Musashi runtime fallback for rare/unvisited entries, and ARMv6K `-O2`/`-Os` + LTO.
+- **Z80 sound CPU static recompiler:** [`src/z80recomp.c`](src/z80recomp.c) compiles the Neo Geo `201-m1.m1` driver statically with NMI checks and seamless `z80_step` fallback.
+- **YM2610 & Core 1 audio offload:** optimized FM/SSG/ADPCM synthesis on `ymfm` running via an SPSC ring queue on Core 1 (`22050 Hz` stereo) through `OpenDSP` (`dspHook`-hardened suspend/resume) or standard `dspfirm.cdc`.
+- **Optional `V9.2` presentation artwork:** original military arcade bezel (`400 × 240`, `64 KiB` VRAM via `tex3ds`, toggleable with `bezel-off.flag` / `bezel-alt.flag`), `48 × 48` HOME Menu icon, and `256 × 128` HOME banner.
 
-## Physical hardware validation
+## Physical Hardware Validation (`V9.1-HardwareFix` Reference)
 
-The V9.1 HardwareFix baseline was tested on a real Old 3DS. The recorded session completed 90,354 simulated frames and 45,176 presentations, with zero presentation failures and a clean exit. Average measured frame period was 17.327 ms (approximately 57.7 FPS during active execution). Wall-clock FPS was lower because the log contains a large timing discontinuity; the active-rate figure is an estimate, not a sustained 60 FPS claim. Audio underruns remain an area for improvement. Full mission coverage has not been established.
+Tested by the developer on a physical **Old Nintendo 3DS** (using `V9.1-HardwareFix`, without overclock):
 
-See [development history and results](docs/DEVELOPMENT.md).
+- **90,354 simulated frames / 45,176 presented frames**, **0 presentation failures**, clean exit (`exit: 0`).
+- **17.327 ms** average active frame period (`~57.7 FPS` active simulation estimate; wall-clock average was lower due to a clock jump / suspension gap in the log).
+- **Memory before cleanup:** `18,850,336 B` free heap, `2,059,264 B` free linear RAM.
+- Audio underruns (`6` boot / `386` runtime) and full-mission endurance remain active areas for testing; Azahar emulator results are documented separately from physical hardware tests.
 
-## Requirements and local build workflow
+See [Technical History & Benchmarks](docs/DEVELOPMENT.md) and [System Architecture](docs/ARCHITECTURE.md).
 
-Once the reviewed source is available:
+## Building from Source on Linux (Zero to 3DS)
 
-1. Use a Linux development environment with Git, CMake, Python 3 and the devkitPro/devkitARM Nintendo 3DS toolchain.
-2. Clone this repository recursively to initialize its dependencies.
-3. Supply your own legally obtained Metal Slug and Neo Geo system ROM dumps (MAME sets `mslug.zip` and `neogeo.zip`). The project does not provide them.
-4. Validate the files, generate the recompiled code locally and build the CIA or 3DSX using the port's build scripts. Exact verified build commands will accompany the source import.
-5. Prepare the SD card using the staging script. See [installation guide](docs/INSTALLATION.md).
+1. Install Linux build tools (`git`, `cmake`, `ninja`, `gcc`/`g++`, `python3`, `libsdl2-dev`, Python `Pillow`) and **devkitPro / devkitARM** (`3ds-dev`: `libctru`, `citro2d`, `citro3d`, `picasso`, `tex3ds`, `3dsxtool`, `bannertool`, `makerom`).
+2. Clone with submodules and apply the reviewed 3DS patches:
+   ```sh
+   git clone --recursive https://github.com/Yagami-Murakami/MetalSlug-Old3DS.git
+   cd MetalSlug-Old3DS
+   ./scripts/apply_patches.sh
+   ```
+3. Stage and verify your own MAME ROM sets (`mslug.zip` and `neogeo.zip`), build on Linux, run conformance tests, and compile Old 3DS packages locally:
+   ```sh
+   export DEVKITPRO=/opt/devkitpro
+   ./scripts/build_old3ds.sh --game-zip /path/to/mslug.zip --bios-zip /path/to/neogeo.zip --verify-frames 1801
+   ```
+   Full step-by-step instructions (including optional `OpenDSP` build and SD card setup) are in [Installation & Build Guide](docs/INSTALLATION.md).
 
-## Roadmap
+## Documentation Map
 
-- Publish audited source and reproducible build instructions.
-- Preserve the physically validated V9.1 baseline.
-- Validate the V9.2 decorative bezel and new HOME Menu artwork.
-- Improve audio buffering and timing measurements.
-- Test all missions on real hardware.
+- [System Architecture (EN / PT-BR)](docs/ARCHITECTURE.md) — ARM11, PICA200, Citro2D, Z80, 68000, YM2610 & OpenDSP
+- [Installation & Build Guide (EN / PT-BR)](docs/INSTALLATION.md) — Linux build, ROM staging, SD layout, troubleshooting
+- [Development History & Physical Test Results (EN / PT-BR)](docs/DEVELOPMENT.md)
+- [V9.1 HardwareFix Reference & A/B Variants](docs/V9.1-HardwareFix.md) · [Optional Flags](docs/V9.1-FLAGS.md) · [ROM Checksums](docs/V9.1-ROM-SHA256SUMS.txt)
+- [V9.2 Visual Polish Report (EN / PT-BR)](docs/V9.2-VISUAL.md)
+- [Publication Policy](docs/PUBLICATION.md)
 
-## Credits and distribution
+## Credits and Licenses
 
-Original static recompilation: [sp00nznet/metalslug](https://github.com/sp00nznet/metalslug) and its NeoGeoRecomp dependencies. Nintendo 3DS adaptation and physical testing: Yagami-Murakami, with AI-assisted development.
+- **Upstream static recompilation & NeoGeoRecomp:** [sp00nznet/metalslug](https://github.com/sp00nznet/metalslug) & [sp00nznet/neogeorecomp](https://github.com/sp00nznet/neogeorecomp) — MIT License ([`LICENSE`](LICENSE), [`LICENSES/neogeorecomp.txt`](LICENSES/neogeorecomp.txt)).
+- **Musashi (68000 fallback/oracle):** Karl Stenerud — MIT License ([`LICENSES/Musashi.txt`](LICENSES/Musashi.txt)).
+- **z80 (sound CPU fallback):** Nicolas Allemand (`superzazu/z80`) — MIT License ([`LICENSES/z80.txt`](LICENSES/z80.txt)).
+- **ymfm (YM2610 synthesis):** Aaron Giles — BSD 3-Clause License ([`LICENSES/ymfm.txt`](LICENSES/ymfm.txt)).
+- **OpenDSP (3DS DSP audio firmware):** Cellenseres — BSD 2-Clause License ([`LICENSES/OpenDSP.txt`](LICENSES/OpenDSP.txt)).
+- **Nintendo Old 3DS port & hardware testing:** Yagami-Murakami, with AI-assisted development.
 
-The upstream project uses MIT licensing for its own code. Original notices and all third-party licenses must accompany imported source. See [publication policy](docs/PUBLICATION.md).
-
-Metal Slug belongs to its respective rights holders (SNK). This is an unofficial fan project, not endorsed by SNK or Nintendo. No game ROMs, BIOS files, ROM-derived generated source, or ROM-derived executables are distributed.
-
-## V9.1 reference package
-
-- [HardwareFix details and A/B variants](docs/V9.1-HardwareFix.md)
-- [Optional configuration flags](docs/V9.1-FLAGS.md)
-- [Reference ROM checksums](docs/V9.1-ROM-SHA256SUMS.txt)
-- [OpenDSP license](LICENSES/OpenDSP.txt)
+Metal Slug and Neo Geo are trademarks of SNK Corporation; Nintendo 3DS is a trademark of Nintendo. This is an unofficial fan preservation/technical port with zero commercial assets included.

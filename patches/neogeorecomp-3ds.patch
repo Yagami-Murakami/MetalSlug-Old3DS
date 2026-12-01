@@ -1,0 +1,4399 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 06ebae4..3eb0098 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -121,7 +121,7 @@ if(MSVC)
+ endif()
+ 
+ # The standalone tool, for flat images (used by the conformance harness).
+-add_executable(m68krecomp tools/m68krecomp/main.c)
++add_executable(m68krecomp tools/m68krecomp/main.c src/romload_tool_platform.c)
+ target_link_libraries(m68krecomp PRIVATE m68krecomp_core)
+ 
+ target_include_directories(m68krecomp PRIVATE tools/m68krecomp)
+diff --git a/ext/ymfm b/ext/ymfm
+--- a/ext/ymfm
++++ b/ext/ymfm
+@@ -1 +1 @@
+-Subproject commit 81aec25ccbb98f4873a255f7551ac4dadac59b4a
++Subproject commit 81aec25ccbb98f4873a255f7551ac4dadac59b4a-dirty
+diff --git a/ext/z80 b/ext/z80
+--- a/ext/z80
++++ b/ext/z80
+@@ -1 +1 @@
+-Subproject commit d64fe10a2274e5e40019b1086bf7d8990cbc5f23
++Subproject commit d64fe10a2274e5e40019b1086bf7d8990cbc5f23-dirty
+diff --git a/include/neogeorecomp/bus.h b/include/neogeorecomp/bus.h
+index 5b7cb2d..41cae18 100644
+--- a/include/neogeorecomp/bus.h
++++ b/include/neogeorecomp/bus.h
+@@ -13,6 +13,7 @@
+ 
+ #include <stdint.h>
+ #include <stddef.h>
++#include <string.h>
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -26,41 +27,85 @@ uint16_t ng_r16_slow(uint32_t a);
+ void     ng_w8_slow(uint32_t a, uint8_t v);
+ void     ng_w16_slow(uint32_t a, uint16_t v);
+ 
+-static inline uint8_t ng_r8(uint32_t a) {
+-    a &= 0xFFFFFF;
+-    uint8_t *p = ng_rmap[a >> 16];
+-    return p ? p[a & 0xFFFF] : ng_r8_slow(a);
++static inline uint16_t ng_bswap16(uint16_t v) {
++#if defined(__GNUC__) || defined(__clang__)
++    return __builtin_bswap16(v);
++#else
++    return (uint16_t)((v >> 8) | (v << 8));
++#endif
+ }
+-static inline uint16_t ng_r16(uint32_t a) {
+-    a &= 0xFFFFFE;
++static inline uint32_t ng_bswap32(uint32_t v) {
++#if defined(__GNUC__) || defined(__clang__)
++    return __builtin_bswap32(v);
++#else
++    return ((v >> 24) & 0xFFu) | ((v >> 8) & 0xFF00u) |
++           ((v & 0xFF00u) << 8) | ((v & 0xFFu) << 24);
++#endif
++}
++
++#if defined(NG_INLINE_ALU) && defined(__GNUC__)
++#define NG_BUS_INLINE static inline __attribute__((always_inline))
++#else
++#define NG_BUS_INLINE static inline
++#endif
++
++NG_BUS_INLINE uint8_t ng_r8(uint32_t a) {
++    a &= 0xFFFFFFu;
+     uint8_t *p = ng_rmap[a >> 16];
+-    if (p) { p += a & 0xFFFF; return (uint16_t)((p[0] << 8) | p[1]); }
+-    return ng_r16_slow(a);
++    return p ? p[a & 0xFFFFu] : ng_r8_slow(a);
+ }
+-static inline uint32_t ng_r32(uint32_t a) {
++NG_BUS_INLINE uint16_t ng_r16(uint32_t a) {
++    uint8_t *p = ng_rmap[(a >> 16) & 0xFFu];
++    if (p) {
++        uint16_t v;
++        memcpy(&v, p + ((uint32_t)(uint16_t)a & ~1u), 2);
++        return ng_bswap16(v);
++    }
++    return ng_r16_slow(a & 0xFFFFFEu);
++}
++NG_BUS_INLINE uint32_t ng_r32(uint32_t a) {
++    uint32_t off = a & 0xFFFFu;
++    if (off <= 0xFFFCu) {
++        uint8_t *p = ng_rmap[(a >> 16) & 0xFFu];
++        if (p) {
++            uint32_t v;
++            memcpy(&v, p + (off & ~1u), 4);
++            return ng_bswap32(v);
++        }
++    }
+     return ((uint32_t)ng_r16(a) << 16) | ng_r16(a + 2);
+ }
+-static inline void ng_w8(uint32_t a, uint8_t v) {
+-    a &= 0xFFFFFF;
++NG_BUS_INLINE void ng_w8(uint32_t a, uint8_t v) {
++    a &= 0xFFFFFFu;
+     uint8_t *p = ng_wmap[a >> 16];
+-    if (p) p[a & 0xFFFF] = v; else ng_w8_slow(a, v);
++    if (p) p[a & 0xFFFFu] = v; else ng_w8_slow(a, v);
+ }
+-static inline void ng_w16(uint32_t a, uint16_t v) {
+-    a &= 0xFFFFFE;
+-    uint8_t *p = ng_wmap[a >> 16];
+-    if (p) { p += a & 0xFFFF; p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
+-    else ng_w16_slow(a, v);
++NG_BUS_INLINE void ng_w16(uint32_t a, uint16_t v) {
++    uint8_t *p = ng_wmap[(a >> 16) & 0xFFu];
++    if (p) {
++        uint16_t be = ng_bswap16(v);
++        memcpy(p + ((uint32_t)(uint16_t)a & ~1u), &be, 2);
++    } else ng_w16_slow(a & 0xFFFFFEu, v);
+ }
+-static inline void ng_w32(uint32_t a, uint32_t v) {
++NG_BUS_INLINE void ng_w32(uint32_t a, uint32_t v) {
++    uint32_t off = a & 0xFFFFu;
++    if (off <= 0xFFFCu) {
++        uint8_t *p = ng_wmap[(a >> 16) & 0xFFu];
++        if (p) {
++            uint32_t be = ng_bswap32(v);
++            memcpy(p + (off & ~1u), &be, 4);
++            return;
++        }
++    }
+     ng_w16(a, (uint16_t)(v >> 16));
+     ng_w16(a + 2, (uint16_t)v);
+ }
+ 
+ /* Stack helpers used by recompiled JSR/RTS/exception code. */
+-static inline void ng_push16(uint16_t v);
+-static inline void ng_push32(uint32_t v);
+-static inline uint16_t ng_pop16(void);
+-static inline uint32_t ng_pop32(void);
++NG_BUS_INLINE void ng_push16(uint16_t v);
++NG_BUS_INLINE void ng_push32(uint32_t v);
++NG_BUS_INLINE uint16_t ng_pop16(void);
++NG_BUS_INLINE uint32_t ng_pop32(void);
+ 
+ /* ---- access log for --verify ----
+  * While logging, every access takes the slow path and every data read and
+@@ -96,9 +141,9 @@ void bus_set_backup_lock(int locked);
+ 
+ #include "cpu.h"
+ 
+-static inline void ng_push16(uint16_t v) { CPU.a[7] -= 2; ng_w16(CPU.a[7], v); }
+-static inline void ng_push32(uint32_t v) { CPU.a[7] -= 4; ng_w32(CPU.a[7], v); }
+-static inline uint16_t ng_pop16(void) { uint16_t v = ng_r16(CPU.a[7]); CPU.a[7] += 2; return v; }
+-static inline uint32_t ng_pop32(void) { uint32_t v = ng_r32(CPU.a[7]); CPU.a[7] += 4; return v; }
++NG_BUS_INLINE void ng_push16(uint16_t v) { CPU.a[7] -= 2; ng_w16(CPU.a[7], v); }
++NG_BUS_INLINE void ng_push32(uint32_t v) { CPU.a[7] -= 4; ng_w32(CPU.a[7], v); }
++NG_BUS_INLINE uint16_t ng_pop16(void) { uint16_t v = ng_r16(CPU.a[7]); CPU.a[7] += 2; return v; }
++NG_BUS_INLINE uint32_t ng_pop32(void) { uint32_t v = ng_r32(CPU.a[7]); CPU.a[7] += 4; return v; }
+ 
+ #endif
+diff --git a/include/neogeorecomp/cpu.h b/include/neogeorecomp/cpu.h
+index feeaf77..75d398a 100644
+--- a/include/neogeorecomp/cpu.h
++++ b/include/neogeorecomp/cpu.h
+@@ -27,7 +27,9 @@ typedef struct {
+     uint32_t a[8];      /* a[7] is the active stack pointer */
+     uint32_t osp;       /* inactive stack pointer: USP while S=1, SSP while S=0 */
+     uint32_t pc;        /* where execution resumes when control reaches the dispatcher */
+-    uint8_t  x, n, z, v, c;
++    /* Place N/Z/V/C together at a 4-byte aligned offset (72) for single-word stores. */
++    uint8_t  n, z, v, c;
++    uint8_t  x;
+     uint8_t  s, t, ipl;
+     uint8_t  stopped;   /* STOP executed; waits for an interrupt */
+ } ng_cpu_t;
+@@ -39,7 +41,11 @@ extern uint64_t ng_icount;      /* instructions executed natively (for --verify)
+ 
+ /* Opens every recompiled instruction: its base cycle cost, and a count
+  * the verifier uses to replay the same number of instructions. */
++#ifdef NG_NO_VERIFY
++#define NG_INSN(cyc) (ng_cycles += (cyc))
++#else
+ #define NG_INSN(cyc) (ng_cycles += (cyc), ng_icount++)
++#endif
+ 
+ #define CPU ng_cpu
+ 
+@@ -87,22 +93,28 @@ void ng_exception(int vector, uint32_t ret_pc);
+ #define CC_LE (CPU.z || CPU.n != CPU.v)
+ 
+ /* ---- size-generic ALU, instantiated for 8/16/32 ---- */
++#if defined(NG_INLINE_ALU) && defined(__GNUC__)
++#define NG_ALU_INLINE static inline __attribute__((always_inline))
++#else
++#define NG_ALU_INLINE static inline
++#endif
++
+ #define NG_ALU(B, T, ST)                                                         \
+-static inline T ng_nz##B(T r) {                                                  \
++NG_ALU_INLINE T ng_nz##B(T r) {                                                  \
+     CPU.n = (uint8_t)((r >> (B - 1)) & 1); CPU.z = (r == 0); return r; }         \
+-static inline T ng_logic##B(T r) {                                               \
++NG_ALU_INLINE T ng_logic##B(T r) {                                               \
+     CPU.v = 0; CPU.c = 0; return ng_nz##B(r); }                                  \
+-static inline T ng_add##B(T s, T d) {                                            \
++NG_ALU_INLINE T ng_add##B(T s, T d) {                                            \
+     T r = (T)(d + s);                                                            \
+     CPU.x = CPU.c = (r < d);                                                     \
+     CPU.v = (uint8_t)((((s ^ r) & (d ^ r)) >> (B - 1)) & 1);                     \
+     return ng_nz##B(r); }                                                        \
+-static inline T ng_sub##B(T s, T d) {                                            \
++NG_ALU_INLINE T ng_sub##B(T s, T d) {                                            \
+     T r = (T)(d - s);                                                            \
+     CPU.x = CPU.c = (s > d);                                                     \
+     CPU.v = (uint8_t)((((s ^ d) & (r ^ d)) >> (B - 1)) & 1);                     \
+     return ng_nz##B(r); }                                                        \
+-static inline void ng_cmp##B(T s, T d) {                                         \
++NG_ALU_INLINE void ng_cmp##B(T s, T d) {                                         \
+     T r = (T)(d - s);                                                            \
+     CPU.c = (s > d);                                                             \
+     CPU.v = (uint8_t)((((s ^ d) & (r ^ d)) >> (B - 1)) & 1);                     \
+@@ -120,7 +132,7 @@ static inline T ng_subx##B(T s, T d) {
+     CPU.v = (uint8_t)((((s ^ d) & (r ^ d)) >> (B - 1)) & 1);                     \
+     CPU.n = (uint8_t)((r >> (B - 1)) & 1); if (r) CPU.z = 0;                     \
+     return r; }                                                                  \
+-static inline T ng_neg##B(T d) { return ng_sub##B(d, 0); }                       \
++NG_ALU_INLINE T ng_neg##B(T d) { return ng_sub##B(d, 0); }                       \
+ static inline T ng_negx##B(T d) { return ng_subx##B(d, 0); }                     \
+ static inline T ng_lsl##B(T d, unsigned n) {                                     \
+     n &= 63; T r;                                                                \
+diff --git a/src/audio.c b/src/audio.c
+index ad2d90d..a35f67e 100644
+--- a/src/audio.c
++++ b/src/audio.c
+@@ -20,8 +20,11 @@
+  * right sample, and the frame loop takes them at the end of each frame.
+  */
+ #include "ng_internal.h"
++#include "ng_profile_3ds.h"
+ #include <neogeorecomp/cpu.h>
++#include "ym2610.h"
+ #include "z80.h"
++#include <stdio.h>
+ #include <string.h>
+ #include <stdlib.h>
+ 
+@@ -31,29 +34,316 @@ static size_t s_m1_size;
+ static int s_use_bios_rom = 1;
+ static uint8_t s_ram[0x800];
+ static uint32_t s_bank[4];          /* byte offsets for $F000, $E000, $C000, $8000 */
++static const uint8_t *s_z80_rpage[32]; /* 2 KiB pages over the 64 KiB Z80 space */
+ static uint8_t s_cmd, s_reply;
+ static int s_nmi_enabled, s_nmi_pending, s_nmi_line;
+ static int64_t s_z80_clock;         /* Z80 clocks executed, tracks ng_cycles / 3 */
+-
+-/* Synthesis (ym2610.cpp): one stereo sample per 72 Z80 clocks (8 MHz / 144). */
+-void    ym2610_init(const uint8_t *const *vroms, const size_t *sizes, int n);
+-void    ym2610_reset(void);
+-void    ym2610_write(int port, uint8_t v);
+-uint8_t ym2610_read(int port);
+-void    ym2610_generate(int16_t *out, size_t n);
++static int64_t s_z80_target;        /* exact ng_cycles / 3 without overshoot drift */
++static int64_t s_z80_ng_synced;     /* 3 * s_z80_target */
+ 
+ #define SAMPLE_CLOCKS 72
+ #define RING 16384                  /* stereo samples, about 0.3 s */
+ static int16_t s_ring[RING * 2];
+ static size_t s_ring_head, s_ring_count;
+ static int64_t s_samples_done;      /* samples generated since power-on */
++static int s_audio_ready;
++
++/* Exact Core 0 ADPCM-A / ADPCM-B End-Of-Sample (EOS) predictor so Core 0
++ * never needs to synchronize with or read from the Core 1 YM2610 synthesis thread. */
++static struct {
++    uint8_t eos_status;
++    uint8_t flag_mask;
++    uint8_t a_playing;
++    uint8_t a_regs[0x30];
++    uint64_t a_end_samp[6];
++    uint8_t b_regs[0x11];
++    uint8_t b_playing;
++    uint8_t b_curnibble;
++    uint8_t b_raw_eos;
++    uint8_t b_prev_live;
++    uint32_t b_pos;
++    uint32_t b_curaddr;
++    uint64_t total_samples;
++    int64_t last_samp;
++} s_eos;
++
++static void eos_reset_state(int64_t cur_samp, bool init_total) {
++    uint64_t keep_total = init_total ? 0 : s_eos.total_samples;
++    memset(&s_eos, 0, sizeof(s_eos));
++    s_eos.flag_mask = 0xBFu;
++    s_eos.total_samples = keep_total;
++    s_eos.last_samp = cur_samp;
++}
++
++static void eos_advance_to(int64_t cur_samp) {
++    if (cur_samp <= s_eos.last_samp) return;
++    uint64_t dt = (uint64_t)(cur_samp - s_eos.last_samp);
++    s_eos.last_samp = cur_samp;
++    s_eos.total_samples += dt;
++    uint64_t now = s_eos.total_samples;
++
++    uint8_t act = s_eos.a_playing;
++    while (act) {
++        int c = __builtin_ctz(act);
++        act &= (uint8_t)(act - 1u);
++        if (now >= s_eos.a_end_samp[c]) {
++            s_eos.eos_status |= (uint8_t)(1u << c);
++            s_eos.a_playing &= (uint8_t)~(1u << c);
++        }
++    }
++
++    if (s_eos.b_playing) {
++        if ((s_eos.b_regs[0x00] & 0x80u) && !(s_eos.b_regs[0x00] & 0x40u)) {
++            uint32_t delta_n = (uint32_t)s_eos.b_regs[0x09] | ((uint32_t)s_eos.b_regs[0x0A] << 8);
++            uint32_t end_addr = ((((uint32_t)s_eos.b_regs[0x04] | ((uint32_t)s_eos.b_regs[0x05] << 8)) + 1u) << 8) - 1u;
++            uint32_t lim_addr = ((((uint32_t)s_eos.b_regs[0x0C] | ((uint32_t)s_eos.b_regs[0x0D] << 8)) + 1u) << 8) - 1u;
++            uint32_t start_addr = ((uint32_t)s_eos.b_regs[0x02] | ((uint32_t)s_eos.b_regs[0x03] << 8)) << 8;
++            uint8_t repeat = (s_eos.b_regs[0x00] >> 4) & 1u;
++            uint64_t acc = (uint64_t)s_eos.b_pos + dt * (uint64_t)delta_n;
++            uint64_t steps = acc >> 16;
++            s_eos.b_pos = (uint32_t)(acc & 0xFFFFu);
++            while (steps > 0) {
++                s_eos.b_curnibble ^= 1u;
++                steps--;
++                if (s_eos.b_curnibble == 0) {
++                    if (s_eos.b_curaddr == end_addr) {
++                        if (repeat) {
++                            s_eos.b_curaddr = start_addr;
++                        } else {
++                            s_eos.b_playing = 0;
++                            s_eos.b_raw_eos = 0x40u;
++                            break;
++                        }
++                    } else if (s_eos.b_curaddr == lim_addr) {
++                        s_eos.b_curaddr = 0;
++                    } else {
++                        s_eos.b_curaddr = (s_eos.b_curaddr + 1u) & 0xFFFFFFu;
++                    }
++                }
++            }
++        } else {
++            s_eos.b_playing = 0;
++        }
++    }
++
++    uint8_t live = s_eos.b_raw_eos;
++    if ((live ^ s_eos.b_prev_live) & 0x40u) {
++        s_eos.eos_status = (uint8_t)((s_eos.eos_status & ~0xC0u) | live | (live << 1));
++        s_eos.b_prev_live = live;
++    }
++}
++
++static void eos_on_write(int part, uint8_t r, uint8_t v, int64_t cur_samp) {
++    if (part == 0 && r == 0x1Cu) {
++        eos_advance_to(cur_samp);
++        s_eos.flag_mask = (uint8_t)(~v & 0xBFu);
++        s_eos.eos_status &= (uint8_t)~(v & 0xBFu);
++        return;
++    }
++    if (part == 0 && r >= 0x10u && r <= 0x1Bu) {
++        eos_advance_to(cur_samp);
++        uint32_t br = (uint32_t)(r - 0x10u);
++        if (br == 0x00u) v = (uint8_t)((v | 0x20u) & ~0x40u);
++        s_eos.b_regs[br] = v;
++        if (br == 0x00u) {
++            if (v & 0x80u) {
++                s_eos.b_playing = 1;
++                s_eos.b_curaddr = ((uint32_t)s_eos.b_regs[0x02] | ((uint32_t)s_eos.b_regs[0x03] << 8)) << 8;
++                s_eos.b_curnibble = 0;
++                s_eos.b_pos = 0;
++                s_eos.b_raw_eos = 0;
++                if (s_eos.b_prev_live) {
++                    s_eos.eos_status &= (uint8_t)~0xC0u;
++                    s_eos.b_prev_live = 0;
++                }
++            } else {
++                s_eos.b_raw_eos = 0;
++                if (s_eos.b_prev_live) {
++                    s_eos.eos_status &= (uint8_t)~0xC0u;
++                    s_eos.b_prev_live = 0;
++                }
++            }
++            if (v & 0x01u) {
++                s_eos.b_playing = 0;
++                s_eos.b_curaddr = 0;
++                s_eos.b_curnibble = 0;
++                s_eos.b_pos = 0;
++                s_eos.b_raw_eos = 0;
++                s_eos.b_prev_live = 0;
++            }
++        }
++        return;
++    }
++    if (part == 1 && r < 0x30u) {
++        eos_advance_to(cur_samp);
++        s_eos.a_regs[r] = v;
++        if (r == 0x00u) {
++            if (v & 0x80u) {
++                s_eos.a_playing &= (uint8_t)~(v & 0x3Fu);
++            } else {
++                uint64_t now = s_eos.total_samples;
++                /* ymfm ticks ADPCM-A on samples where ((total_samples + 1) % 3) == 0,
++                 * starting at sample index 2 (1-based 3rd sample: total_samples 2->3). */
++                uint64_t mod = now % 3u;
++                uint64_t next_tick_tot = now + (mod == 0u ? 3u : (3u - mod));
++                for (int c = 0; c < 6; c++) {
++                    if (v & (1u << c)) {
++                        uint32_t start = ((uint32_t)s_eos.a_regs[0x10 + c] | ((uint32_t)s_eos.a_regs[0x18 + c] << 8)) << 8;
++                        uint32_t end = (((uint32_t)s_eos.a_regs[0x20 + c] | ((uint32_t)s_eos.a_regs[0x28 + c] << 8)) + 1u) << 8;
++                        uint32_t nbytes = (end - start) & 0xFFFFFu;
++                        s_eos.a_end_samp[c] = next_tick_tot + (uint64_t)nbytes * 6u;
++                        s_eos.a_playing |= (uint8_t)(1u << c);
++                    }
++                }
++            }
++        }
++    }
++}
++
++static uint8_t eos_predict_read(int64_t cur_samp) {
++    eos_advance_to(cur_samp);
++    return (uint8_t)(s_eos.eos_status & s_eos.flag_mask);
++}
++
++/* Lock-free SPSC event queue for Core 0 -> Core 1 YM2610 synthesis offload */
++#define YM_EV_RING 8192u
++typedef struct {
++    uint64_t samp;
++    uint8_t port;
++    uint8_t val;
++    uint16_t pad;
++} NgYmEvent;
++
++static NgYmEvent s_ev_ring[YM_EV_RING];
++static uint32_t s_ev_head;
++static uint32_t s_ev_tail;
++static uint64_t s_offload_target;
++static uint64_t s_core1_samp;
++static bool s_offload_enabled;
++static bool s_synth_disabled;
++#ifdef MSLUG_AUDIO_V8_DEFAULT
++static bool s_v8_sync_mode = true;
++#else
++static bool s_v8_sync_mode = false;
++#endif
++static void (*s_kick_cb)(void);
++static void (*s_yield_cb)(void);
++
++void ng_audio_set_offload_kick_cb(void (*kick_cb)(void), void (*yield_cb)(void)) {
++    s_kick_cb = kick_cb;
++    s_yield_cb = yield_cb;
++}
++
++void ng_audio_set_half_rate(bool half_rate) {
++    ym2610_set_half_rate(half_rate ? 1 : 0);
++}
++
++void ng_audio_set_v8_sync(bool v8_sync) {
++    s_v8_sync_mode = v8_sync;
++}
++
++bool ng_audio_offload_active(void) {
++    return __atomic_load_n(&s_offload_enabled, __ATOMIC_ACQUIRE);
++}
++
++bool ng_audio_offload_pending(void) {
++    if (!__atomic_load_n(&s_offload_enabled, __ATOMIC_ACQUIRE))
++        return false;
++    uint64_t tgt = __atomic_load_n(&s_offload_target, __ATOMIC_ACQUIRE);
++    if (s_core1_samp < tgt)
++        return true;
++    uint32_t h = __atomic_load_n(&s_ev_head, __ATOMIC_ACQUIRE);
++    return s_ev_tail != h && s_ev_ring[s_ev_tail & (YM_EV_RING - 1u)].samp <= s_core1_samp;
++}
++
++void ng_audio_set_mode(bool offload_ym, bool synth_disabled) {
++    if (!offload_ym) {
++        __atomic_store_n(&s_offload_enabled, false, __ATOMIC_RELEASE);
++        s_synth_disabled = synth_disabled;
++        return;
++    }
++    s_synth_disabled = false;
++    s_ev_head = 0;
++    s_ev_tail = 0;
++    s_core1_samp = s_eos.total_samples;
++    __atomic_store_n(&s_offload_target, s_eos.total_samples, __ATOMIC_RELEASE);
++    __atomic_store_n(&s_offload_enabled, true, __ATOMIC_RELEASE);
++}
++
++static void ev_push(uint64_t samp, uint8_t port, uint8_t val) {
++    uint32_t h = s_ev_head;
++    while ((uint32_t)(h - __atomic_load_n(&s_ev_tail, __ATOMIC_ACQUIRE)) >= YM_EV_RING - 2u) {
++        __atomic_store_n(&s_offload_target, s_eos.total_samples, __ATOMIC_RELEASE);
++        if (s_kick_cb) s_kick_cb();
++        if (s_yield_cb) s_yield_cb();
++        if (!__atomic_load_n(&s_offload_enabled, __ATOMIC_ACQUIRE)) return;
++    }
++    NgYmEvent *ev = &s_ev_ring[h & (YM_EV_RING - 1u)];
++    ev->samp = samp;
++    ev->port = port;
++    ev->val = val;
++    ev->pad = 0;
++    __atomic_store_n(&s_ev_head, h + 1u, __ATOMIC_RELEASE);
++}
++
++size_t ng_audio_offload_step(int16_t *out, size_t max_frames) {
++    if (!out || max_frames == 0 || !__atomic_load_n(&s_offload_enabled, __ATOMIC_ACQUIRE))
++        return 0;
++
++    const uint64_t tgt = __atomic_load_n(&s_offload_target, __ATOMIC_ACQUIRE);
++    uint32_t t = s_ev_tail;
++    const uint32_t h = __atomic_load_n(&s_ev_head, __ATOMIC_ACQUIRE);
++    size_t generated = 0;
++
++    while (generated < max_frames) {
++        while (t != h) {
++            const NgYmEvent *ev = &s_ev_ring[t & (YM_EV_RING - 1u)];
++            if (ev->samp > s_core1_samp)
++                break;
++            if (ev->port == 0xFFu)
++                ym2610_reset();
++            else
++                ym2610_write(ev->port, ev->val);
++            t++;
++        }
++
++        if (s_core1_samp >= tgt)
++            break;
++
++        uint64_t step = tgt - s_core1_samp;
++        const size_t space = max_frames - generated;
++        if (step > space)
++            step = space;
++        if (t != h) {
++            const uint64_t next_ev_samp = s_ev_ring[t & (YM_EV_RING - 1u)].samp;
++            if (next_ev_samp > s_core1_samp) {
++                const uint64_t gap = next_ev_samp - s_core1_samp;
++                if (gap < step)
++                    step = gap;
++            }
++        }
++        if (step == 0)
++            break;
++
++        ym2610_generate(out + generated * 2u, (size_t)step);
++        s_core1_samp += step;
++        generated += (size_t)step;
++    }
++
++    if (t != s_ev_tail)
++        __atomic_store_n(&s_ev_tail, t, __ATOMIC_RELEASE);
++
++    return generated;
++}
+ 
+ static void generate_to_now(void) {
+     int64_t target = s_z80_clock / SAMPLE_CLOCKS;
+     while (s_samples_done < target) {
+         size_t n = (size_t)(target - s_samples_done), tail = (s_ring_head + s_ring_count) % RING;
+         if (n > RING - tail) n = RING - tail;
++        NG_PROFILE_BEGIN(start);
+         ym2610_generate(s_ring + tail * 2, n);
++        NG_PROFILE_END(start, NG_PROFILE_YM2610);
+         s_samples_done += (int64_t)n;
+         s_ring_count += n;
+         if (s_ring_count > RING) {   /* nobody is taking them: keep the newest */
+@@ -90,11 +380,36 @@ static void ym_update_timers(void) {
+     }
+ }
+ 
++static unsigned long s_z_cyc_sync = 0;
++static int64_t s_z80_slice_end = 0;
++static bool s_in_z80_run = false;
++
++static inline void sync_z80_clock_now(void) {
++    if (s_in_z80_run) {
++        unsigned long delta = (unsigned long)(s_z.cyc - s_z_cyc_sync);
++        s_z_cyc_sync = s_z.cyc;
++        s_z80_clock += (int64_t)delta;
++    }
++}
++
++static inline void update_z80_run_stop(void) {
++    s_z.int_pending = (s_ym.status & 3) != 0;
++    if (s_in_z80_run) {
++        int64_t end = s_z80_slice_end;
++        if (s_ym.ta_deadline < end) end = s_ym.ta_deadline;
++        if (s_ym.tb_deadline < end) end = s_ym.tb_deadline;
++        s_z80_slice_end = end;
++        int64_t rem = end - s_z80_clock;
++        s_z.run_stop_cyc = (rem > 0) ? (s_z.cyc + (unsigned long)rem) : s_z.cyc;
++    }
++}
++
+ static void ym_write(int port, uint8_t v) {
+     int part = port >> 1;
+     if (!(port & 1)) { s_ym.addr[part] = v; return; }
+     uint8_t r = s_ym.addr[part];
+     s_ym.regs[part][r] = v;
++    eos_on_write(part, r, v, s_z80_clock / SAMPLE_CLOCKS);
+     if (part == 0 && r == 0x27) {
+         if ((v & 1) && !(s_ym.ctrl & 1)) s_ym.ta_deadline = s_z80_clock + ym_ta_period();
+         if ((v & 2) && !(s_ym.ctrl & 2)) s_ym.tb_deadline = s_z80_clock + ym_tb_period();
+@@ -110,7 +425,24 @@ static uint8_t ym_read(int port) {
+     switch (port) {
+     case 0: return s_ym.status;           /* busy flag always clear */
+     case 1: return s_ym.regs[0][s_ym.addr[0]];
+-    case 2: generate_to_now(); return ym2610_read(2);   /* ADPCM end flags */
++    case 2: {
++        if (s_offload_enabled || s_synth_disabled)
++            return eos_predict_read(s_z80_clock / SAMPLE_CLOCKS);
++        generate_to_now();
++        uint8_t real = ym2610_read(2);
++#ifdef NG_VERIFY_EOS_CHECK
++        uint8_t pred = eos_predict_read(s_z80_clock / SAMPLE_CLOCKS);
++        static uint64_t s_eos_chk = 0, s_eos_err = 0;
++        s_eos_chk++;
++        if (pred != real && s_eos_err < 10) {
++            s_eos_err++;
++            fprintf(stderr, "[eos-mismatch #%llu] samp=%lld tot=%llu pred=0x%02X real=0x%02X mask=0x%02X\n",
++                    (unsigned long long)s_eos_chk, (long long)(s_z80_clock / SAMPLE_CLOCKS),
++                    (unsigned long long)s_eos.total_samples, pred, real, s_eos.flag_mask);
++        }
++#endif
++        return real;   /* ADPCM end flags */
++    }
+     default: return 0;
+     }
+ }
+@@ -120,18 +452,46 @@ static uint8_t ym_read(int port) {
+ static const uint8_t *rom(void) { return s_use_bios_rom ? s_sm1 : s_m1; }
+ static size_t rom_size(void) { return s_use_bios_rom ? 0x20000 : s_m1_size; }
+ 
+-static uint8_t z_read(void *u, uint16_t a) {
++static uint32_t bank_offset(uint16_t address) {
++    if (address >= 0xF000) return s_bank[0] + (address & 0x7FF);
++    if (address >= 0xE000) return s_bank[1] + (address & 0xFFF);
++    if (address >= 0xC000) return s_bank[2] + (address & 0x1FFF);
++    return s_bank[3] + (address & 0x3FFF);
++}
++
++static uint8_t z_read_modulo(void *u, uint16_t address) {
++    (void)u;
++    if (address >= 0xF800) return s_ram[address & 0x7FF];
++    uint32_t offset = address < 0x8000 ? address : bank_offset(address);
++    return rom()[offset % rom_size()];
++}
++
++static const uint8_t *s_z80_rom;
++static size_t s_z80_rom_mask;
++static bool s_z80_fast_pages;
++
++static void update_bank_pages(int w) {
++    if (!s_z80_rom || !s_z80_rom_mask) return;
++    static const uint8_t start_page[4] = {30, 28, 24, 16};
++    static const uint8_t page_count[4] = {1, 2, 4, 8};
++    uint32_t base = s_bank[w];
++    uint8_t p0 = start_page[w];
++    for (uint8_t k = 0; k < page_count[w]; k++)
++        s_z80_rpage[p0 + k] = s_z80_rom + ((base + ((uint32_t)k << 11)) & s_z80_rom_mask);
++}
++
++static void rebuild_z80_pages(void) {
++    if (!s_z80_rom || !s_z80_rom_mask) return;
++    for (uint32_t p = 0; p < 16; p++)
++        s_z80_rpage[p] = s_z80_rom + ((p << 11) & s_z80_rom_mask);
++    for (int w = 0; w < 4; w++)
++        update_bank_pages(w);
++    s_z80_rpage[31] = s_ram;
++}
++
++static uint8_t z_read_mask(void *u, uint16_t address) {
+     (void)u;
+-    const uint8_t *r = rom();
+-    size_t size = rom_size();
+-    if (a < 0x8000) return r[a % size];
+-    if (a >= 0xF800) return s_ram[a & 0x7FF];
+-    uint32_t off;
+-    if (a >= 0xF000) off = s_bank[0] + (a & 0x7FF);
+-    else if (a >= 0xE000) off = s_bank[1] + (a & 0xFFF);
+-    else if (a >= 0xC000) off = s_bank[2] + (a & 0x1FFF);
+-    else off = s_bank[3] + (a & 0x3FFF);
+-    return r[off % size];
++    return s_z80_rpage[address >> 11][address & 0x7FFu];
+ }
+ 
+ static void z_write(void *u, uint16_t a, uint8_t v) {
+@@ -149,7 +509,7 @@ static void update_nmi(void) {
+ /* The core passes only the low port byte; bank selects need the high byte,
+  * which is A for IN A,(n) and B for IN r,(C). */
+ static uint8_t port_high(z80 *z) {
+-    return z_read(NULL, (uint16_t)(z->pc - 2)) == 0xDB ? z->a : z->b;
++    return z->read_byte(NULL, (uint16_t)(z->pc - 2)) == 0xDB ? z->a : z->b;
+ }
+ 
+ static uint8_t z_in(z80 *z, uint8_t port) {
+@@ -158,13 +518,19 @@ static uint8_t z_in(z80 *z, uint8_t port) {
+         s_nmi_pending = 0;
+         update_nmi();
+         return s_cmd;
+-    case 0x04: case 0x05: case 0x06: case 0x07:
++    case 0x04: case 0x05: case 0x06: case 0x07: {
++        sync_z80_clock_now();
+         ym_update_timers();
+-        return ym_read(port & 3);
++        uint8_t r = ym_read(port & 3);
++        update_z80_run_stop();
++        return r;
++    }
+     case 0x08: case 0x09: case 0x0A: case 0x0B: {
+         static const uint32_t unit[4] = {0x800, 0x1000, 0x2000, 0x4000};
+         int w = port & 3;
+         s_bank[w] = port_high(z) * unit[w];
++        if (s_z80_fast_pages)
++            update_bank_pages(w);
+         return 0;
+     }
+     default: return 0;
+@@ -176,10 +542,21 @@ static void z_out(z80 *z, uint8_t port, uint8_t v) {
+     switch (port & 0x0F) {
+     case 0x00: s_cmd = 0; break;
+     case 0x04: case 0x05: case 0x06: case 0x07:
++        sync_z80_clock_now();
+         ym_update_timers();
+         ym_write(port & 3, v);
+-        generate_to_now();
+-        ym2610_write(port & 3, v);
++        if (!s_synth_disabled) {
++            if (s_offload_enabled) {
++                if (port & 1)
++                    eos_advance_to(s_z80_clock / SAMPLE_CLOCKS);
++                ev_push(s_eos.total_samples, (uint8_t)(port & 3), v);
++            } else {
++                if (port & 1)
++                    generate_to_now();
++                ym2610_write(port & 3, v);
++            }
++        }
++        update_z80_run_stop();
+         break;
+     case 0x08: s_nmi_enabled = !(port & 0x10); update_nmi(); break;
+     case 0x0C: s_reply = v; break;
+@@ -190,44 +567,130 @@ static void z_out(z80 *z, uint8_t port, uint8_t v) {
+ /* ---- interface to the 68k side ---- */
+ 
+ void audio_reset(void) {
++    if (!s_audio_ready) return;
+     z80_init(&s_z);
+-    s_z.read_byte = z_read;
++    const size_t size = rom_size();
++    s_z80_rom = rom();
++    s_z80_rom_mask = size - 1;
++    bool use_fast = ((size & (size - 1)) == 0);
++#ifdef __3DS__
++    if (ng_profile_legacy_z80)
++        use_fast = false;
++#endif
++    s_z80_fast_pages = use_fast;
++    s_z.read_byte = use_fast ? z_read_mask : z_read_modulo;
+     s_z.write_byte = z_write;
+     s_z.port_in = z_in;
+     s_z.port_out = z_out;
+     memset(s_ram, 0, sizeof(s_ram));
+     s_bank[0] = 0x1E * 0x800; s_bank[1] = 0x0E * 0x1000;
+     s_bank[2] = 0x06 * 0x2000; s_bank[3] = 0x02 * 0x4000;
++    if (use_fast)
++        rebuild_z80_pages();
++    s_z.read_page = use_fast ? (const uint8_t *const *)s_z80_rpage : NULL;
++    s_z.ram_2k = use_fast ? s_ram : NULL;
+     s_nmi_enabled = 0; s_nmi_pending = 0; s_nmi_line = 0;
+     memset(&s_ym, 0, sizeof(s_ym));
+     s_ym.ta_deadline = s_ym.tb_deadline = INT64_MAX;
++    s_ring_head = s_ring_count = 0;
+     s_z80_clock = ng_cycles / 3;
++    s_z80_target = s_z80_clock;
++    s_z80_ng_synced = s_z80_target * 3;
+     s_z.cyc = 0;
+-    ym2610_reset();
+-    s_samples_done = s_z80_clock / SAMPLE_CLOCKS;
++    if (s_offload_enabled) {
++        int64_t cur_samp = s_z80_clock / SAMPLE_CLOCKS;
++        eos_advance_to(cur_samp);
++        ev_push(s_eos.total_samples, 0xFFu, 0);
++        s_samples_done = cur_samp;
++    } else {
++        if (!s_synth_disabled)
++            ym2610_reset();
++        eos_advance_to(s_samples_done);
++        s_samples_done = s_z80_clock / SAMPLE_CLOCKS;
++    }
++    eos_reset_state(s_samples_done, false);
+ }
+ 
+ int audio_init(const uint8_t *m1, size_t m1_size, const uint8_t *sm1,
+                const uint8_t *const *vroms, const size_t *vrom_sizes, int nvrom) {
+-    ym2610_init(vroms, vrom_sizes, nvrom);
++    /* ROM pointers are borrowed from ng_main; it owns them for the lifetime
++     * of this audio instance. Reinit first drops the previous references. */
++    audio_shutdown();
++    if (!m1 || !m1_size || !sm1 || nvrom < 0 || nvrom > 8 ||
++        (nvrom > 0 && (!vroms || !vrom_sizes))) {
++        fprintf(stderr, "[audio] invalid ROM buffers (M1=%p/%lu, SM1=%p, V-ROMs=%d)\n",
++                (const void *)m1, (unsigned long)m1_size, (const void *)sm1, nvrom);
++        return -1;
++    }
++    for (int i = 0; i < nvrom; i++) {
++        if (!vroms[i] || !vrom_sizes[i]) {
++            fprintf(stderr, "[audio] invalid V-ROM buffer at index %d\n", i);
++            return -1;
++        }
++    }
++
+     s_m1 = m1; s_m1_size = m1_size; s_sm1 = sm1;
+     s_cmd = 0; s_reply = 0;
++    s_audio_ready = 1;
++    int ym_result = ym2610_init(vroms, vrom_sizes, nvrom);
+     audio_reset();
++    if (ym_result != 0) {
++        fprintf(stderr, "[audio] YM2610 synthesis initialization failed; audio core will run silent\n");
++        return -1;
++    }
+     return 0;
+ }
+ 
+ void audio_sync(void) {
+-    int64_t target = ng_cycles / 3;
++    if (!s_audio_ready) return;
++    int64_t delta = ng_cycles - s_z80_ng_synced;
++    if (delta >= 0 && delta < 0x10000000LL) {
++        uint32_t q = (uint32_t)delta / 3u;
++        s_z80_target += (int64_t)q;
++        s_z80_ng_synced += (int64_t)q * 3;
++    } else {
++        s_z80_target = ng_cycles / 3;
++        s_z80_ng_synced = s_z80_target * 3;
++    }
++    int64_t target = s_z80_target;
++    if (s_z80_clock >= target)
++        return;
++
++    NG_PROFILE_BEGIN_EXCLUSIVE(start, ng_profile_ticks[NG_PROFILE_YM2610]);
+     while (s_z80_clock < target) {
+-        unsigned long before = s_z.cyc;
++        int64_t slice_end = target;
++        if (s_ym.ta_deadline < slice_end) slice_end = s_ym.ta_deadline;
++        if (s_ym.tb_deadline < slice_end) slice_end = s_ym.tb_deadline;
++
++        s_z80_slice_end = slice_end;
++        s_z_cyc_sync = s_z.cyc;
++        s_in_z80_run = true;
+         s_z.int_pending = (s_ym.status & 3) != 0;
+-        z80_step(&s_z);
+-        s_z80_clock += (int64_t)(s_z.cyc - before);
++        {
++            int64_t rem = slice_end - s_z80_clock;
++            s_z.run_stop_cyc = (rem > 0) ? (s_z.cyc + (unsigned long)rem) : s_z.cyc;
++        }
++        z80_run(&s_z);
++        sync_z80_clock_now();
++        s_in_z80_run = false;
+         ym_update_timers();
+     }
++    if (s_offload_enabled && !s_synth_disabled && !s_v8_sync_mode) {
++        int64_t cur_samp = s_z80_clock / SAMPLE_CLOCKS;
++        eos_advance_to(cur_samp);
++        if (s_eos.total_samples >= s_offload_target &&
++            (s_eos.total_samples - s_offload_target) >= 256u) {
++            s_samples_done = cur_samp;
++            __atomic_store_n(&s_offload_target, s_eos.total_samples, __ATOMIC_RELEASE);
++            if (s_kick_cb)
++                s_kick_cb();
++        }
++    }
++    NG_PROFILE_END_EXCLUSIVE(start, NG_PROFILE_Z80, ng_profile_ticks[NG_PROFILE_YM2610]);
+ }
+ 
+ void audio_command(uint8_t cmd) {
++    if (!s_audio_ready) return;
+     audio_sync();
+     s_cmd = cmd;
+     s_nmi_pending = 1;
+@@ -235,11 +698,13 @@ void audio_command(uint8_t cmd) {
+ }
+ 
+ uint8_t audio_reply(void) {
++    if (!s_audio_ready) return 0;
+     audio_sync();
+     return s_reply;
+ }
+ 
+ void audio_select_bios_rom(int bios) {
++    if (!s_audio_ready) return;
+     if (bios == s_use_bios_rom) return;
+     audio_sync();
+     s_use_bios_rom = bios;
+@@ -251,15 +716,50 @@ void audio_select_bios_rom(int bios) {
+ }
+ 
+ size_t audio_take_samples(int16_t *out, size_t max_frames) {
++    if (!s_audio_ready || !out) return 0;
++    if (s_synth_disabled) {
++        int64_t tgt = s_z80_clock / SAMPLE_CLOCKS;
++        eos_advance_to(tgt);
++        s_samples_done = tgt;
++        return 0;
++    }
++    if (s_offload_enabled) {
++        int64_t tgt = s_z80_clock / SAMPLE_CLOCKS;
++        eos_advance_to(tgt);
++        s_samples_done = tgt;
++        __atomic_store_n(&s_offload_target, s_eos.total_samples, __ATOMIC_RELEASE);
++        return 0;
++    }
+     generate_to_now();
+     size_t n = s_ring_count < max_frames ? s_ring_count : max_frames;
+-    for (size_t i = 0; i < n; i++) {
+-        out[i * 2] = s_ring[s_ring_head * 2];
+-        out[i * 2 + 1] = s_ring[s_ring_head * 2 + 1];
+-        s_ring_head = (s_ring_head + 1) % RING;
+-    }
++    size_t first = RING - s_ring_head;
++    if (first > n) first = n;
++    memcpy(out, s_ring + s_ring_head * 2, first * 2 * sizeof(*out));
++    if (n > first)
++        memcpy(out + first * 2, s_ring, (n - first) * 2 * sizeof(*out));
++    s_ring_head = (s_ring_head + n) % RING;
+     s_ring_count -= n;
+     return n;
+ }
+ 
+-void audio_shutdown(void) {}
++void audio_shutdown(void) {
++    __atomic_store_n(&s_offload_enabled, false, __ATOMIC_RELEASE);
++    s_synth_disabled = false;
++    s_ev_head = 0;
++    s_ev_tail = 0;
++    s_offload_target = 0;
++    s_core1_samp = 0;
++    ym2610_shutdown();
++    eos_reset_state(0, true);
++    s_audio_ready = 0;
++    s_m1 = s_sm1 = NULL;
++    s_m1_size = 0;
++    s_use_bios_rom = 1;
++    s_cmd = s_reply = 0;
++    s_nmi_enabled = s_nmi_pending = s_nmi_line = 0;
++    s_ring_head = s_ring_count = 0;
++    s_samples_done = 0;
++    s_z80_clock = 0;
++    memset(&s_ym, 0, sizeof(s_ym));
++    s_ym.ta_deadline = s_ym.tb_deadline = INT64_MAX;
++}
+diff --git a/src/bus.c b/src/bus.c
+index be9267b..1965e54 100644
+--- a/src/bus.c
++++ b/src/bus.c
+@@ -21,9 +21,9 @@ uint8_t *ng_rmap[256];
+ uint8_t *ng_wmap[256];
+ 
+ static ng_board_t s_board;
+-static uint8_t s_wram[0x10000];
+-static uint8_t s_backup[0x10000];
+-static uint8_t s_vec_page[0x10000];   /* page 0 with the BIOS vectors swapped in */
++static _Alignas(32) uint8_t s_wram[0x10000];
++static _Alignas(32) uint8_t s_backup[0x10000];
++static _Alignas(32) uint8_t s_vec_page[0x10000];   /* page 0 with the BIOS vectors swapped in */
+ static int s_bios_vectors = 1;
+ static int s_backup_locked = 1;
+ static uint32_t s_bank;               /* offset into prom of the $200000 window */
+@@ -148,11 +148,39 @@ static void dev_w8(uint32_t a, uint8_t v) {
+ 
+ static ng_bus_event_t *s_log;
+ static size_t s_nlog, s_caplog;
++static int s_log_failed;
+ 
+ static void log_event(int write, int size, uint32_t a, uint32_t v) {
++    if (s_log_failed) return;
+     if (s_nlog == s_caplog) {
+-        s_caplog = s_caplog ? s_caplog * 2 : 4096;
+-        s_log = (ng_bus_event_t *)realloc(s_log, s_caplog * sizeof(ng_bus_event_t));
++        if (s_caplog > SIZE_MAX / 2) {
++            s_log_failed = 1;
++            return;
++        }
++        size_t next = s_caplog ? s_caplog * 2 : 4096;
++        if (next > SIZE_MAX / sizeof(*s_log)) {
++            s_log_failed = 1;
++            return;
++        }
++        ng_bus_event_t *grown = (ng_bus_event_t *)realloc(s_log, next * sizeof(*s_log));
++        if (!grown) {
++            s_log_failed = 1;
++            return; /* Keep the old allocation and its capacity intact. */
++        }
++        if (!platform_range_writable(grown, next * sizeof(*s_log))) {
++            /* realloc may have invalidated the old pointer; don't free or
++             * dereference a result outside writable memory. */
++            s_log = NULL;
++            s_caplog = 0;
++            s_log_failed = 1;
++            return;
++        }
++        s_log = grown;
++        s_caplog = next;
++    }
++    if (s_nlog == SIZE_MAX) {
++        s_log_failed = 1;
++        return;
+     }
+     s_log[s_nlog].write = (uint8_t)write;
+     s_log[s_nlog].size = (uint8_t)size;
+@@ -175,6 +203,7 @@ void bus_log_begin(void) {
+     memset(ng_rmap, 0, sizeof(ng_rmap));
+     memset(ng_wmap, 0, sizeof(ng_wmap));
+     s_nlog = 0;
++    s_log_failed = 0;
+     s_logging = 1;
+ }
+ 
+@@ -186,6 +215,8 @@ size_t bus_log_end(const ng_bus_event_t **events) {
+     return s_nlog;
+ }
+ 
++bool bus_log_failed(void) { return s_log_failed != 0; }
++
+ uint8_t ng_r8_slow(uint32_t a) {
+     if (!s_logging) return dev_r8(a);
+     uint8_t *p = s_real_r[a >> 16];
+diff --git a/src/exec.c b/src/exec.c
+index 1599c91..2b03eea 100644
+--- a/src/exec.c
++++ b/src/exec.c
+@@ -28,13 +28,44 @@ uint8_t  ng_irq_pending;
+ 
+ uint64_t exec_native_blocks, exec_interp_instrs;
+ 
+-/* Entry tables for the three regions code runs from, indexed by addr/2. */
+-static ng_func_t *s_tab_fixed;     /* $000000-$0FFFFF */
+-static ng_func_t *s_tab_bank;      /* $200000-$2FFFFF */
+-static ng_func_t *s_tab_bios;      /* $C00000-$C1FFFF */
++/* Compact the three executable regions into one word index. Allocate
++ * dispatch pages only where the recompiler emitted entries. */
++enum {
++    EXEC_WORDS = 0x110000,
++    EXEC_PAGE_WORDS = 64,
++    EXEC_PAGE_COUNT = EXEC_WORDS / EXEC_PAGE_WORDS,
++};
++static const int8_t s_region_slot[256] = {
++    /* $00-$0F: P-ROM fixed (1 MiB) */
++     0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15,
++    /* $10-$1F: WRAM */
++    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++    /* $20-$2F: P-ROM banked (1 MiB) */
++    16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
++    /* $30-$BF: I/O, palette, memory card */
++    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++    /* $C0-$CF: 128 KiB BIOS mirrored across 1 MiB */
++    32, 33, 32, 33, 32, 33, 32, 33, 32, 33, 32, 33, 32, 33, 32, 33,
++    /* $D0-$FF: backup RAM & unmapped */
++    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
++};
++static ng_func_t *s_entry_pages[EXEC_PAGE_COUNT];
++static ng_func_t *s_entries;
++static size_t s_entry_bytes;
+ static int s_interp_only;
+ static int s_in_musashi;
+ 
++#ifndef NG_NO_VERIFY
+ /* --verify: see run_verified(). */
+ static int s_verify;
+ static uint64_t s_verify_blocks, s_verify_fails;
+@@ -52,41 +83,141 @@ static void ilog(int w, int size, uint32_t a, uint32_t v) {
+     }
+     s_nilog++;
+ }
++#endif
+ 
+-void exec_set_verify(int on) { s_verify = on; }
++void exec_set_verify(int on) {
++#ifdef NG_NO_VERIFY
++    if (on) {
++        fprintf(stderr, "[exec] verify mode is disabled in this build\n");
++        fflush(stderr);
++    }
++#else
++    s_verify = on;
++#endif
++}
+ 
++#ifndef NG_NO_MISS_LOG
+ /* Addresses the interpreter ran that have no recompiled entry: fed back to
+  * the recompiler as extra entry points (--dump-misses). */
+ #define MISS_MAX 65536
+ static uint32_t s_miss[MISS_MAX];
+ static size_t s_nmiss;
+-static uint8_t *s_miss_seen;       /* bitmap over the same regions */
+-
+-static ng_func_t *slot(uint32_t a) {
+-    a &= 0xFFFFFE;
+-    if (a < 0x100000) return &s_tab_fixed[a >> 1];
+-    if (a >= 0x200000 && a < 0x300000) return &s_tab_bank[(a - 0x200000) >> 1];
+-    if (a >= 0xC00000 && a < 0xD00000) return &s_tab_bios[(a & 0x1FFFF) >> 1];
+-    return NULL;
++static uint8_t *s_miss_seen;       /* bitmap over the same regions, allocated lazily */
++static int s_miss_seen_failed;
++
++#define HOT_SLOTS 65536
++typedef struct { uint32_t pc; uint64_t hits; } ng_hot_slot_t;
++static ng_hot_slot_t *s_hot_table;
++static const char *s_hot_path;
++#endif
++
++static inline size_t word_index(uint32_t a) {
++    int slot = s_region_slot[(a >> 16) & 0xFFu];
++    if (slot < 0) return EXEC_WORDS;
++    return ((size_t)(unsigned)slot << 15) | ((a & 0xFFFEu) >> 1);
+ }
+ 
+ static inline ng_func_t lookup(uint32_t a) {
+-    ng_func_t *s = slot(a);
+-    return s ? *s : NULL;
++    int slot = s_region_slot[(a >> 16) & 0xFFu];
++    if (slot < 0) return NULL;
++    const ng_func_t *page = s_entry_pages[((size_t)(unsigned)slot << 9) | ((a >> 7) & 0x1FFu)];
++    return page ? page[(a >> 1) & 0x3Fu] : NULL;
+ }
+ 
+-void exec_init(const ng_func_entry_t *funcs, size_t nfuncs, int interp_only) {
+-    s_tab_fixed = (ng_func_t *)calloc(0x80000, sizeof(ng_func_t));
+-    s_tab_bank = (ng_func_t *)calloc(0x80000, sizeof(ng_func_t));
+-    s_tab_bios = (ng_func_t *)calloc(0x10000, sizeof(ng_func_t));
+-    s_miss_seen = (uint8_t *)calloc(0x110000 / 8, 1);   /* one bit per word of the three regions */
+-    s_interp_only = interp_only;
++static void free_exec_allocation(void *ptr, size_t size) {
++    if (ptr && platform_range_writable(ptr, size)) free(ptr);
++}
++
++void exec_shutdown(void) {
++    free_exec_allocation(s_entries, s_entry_bytes);
++#ifndef NG_NO_MISS_LOG
++    free_exec_allocation(s_miss_seen, EXEC_WORDS / 8);
++    s_miss_seen = NULL;
++    s_miss_seen_failed = 0;
++    s_nmiss = 0;
++    free(s_hot_table);
++    s_hot_table = NULL;
++    s_hot_path = NULL;
++#endif
++    memset(s_entry_pages, 0, sizeof(s_entry_pages));
++    s_entries = NULL;
++    s_entry_bytes = 0;
++    s_interp_only = 0;
++    s_in_musashi = 0;
++#ifndef NG_NO_VERIFY
++    s_verify = 0;
++    s_verify_blocks = s_verify_fails = 0;
++    s_replay = s_rp_bad = 0;
++    s_rp = NULL;
++    s_rp_n = s_rp_i = 0;
++    s_nilog = 0;
++#endif
++    exec_native_blocks = exec_interp_instrs = 0;
++}
++
++int exec_init(const ng_func_entry_t *funcs, size_t nfuncs, int interp_only) {
++    exec_shutdown();
++    if (nfuncs && !funcs) {
++        fprintf(stderr, "[exec] invalid recompiled entry table\n");
++        fflush(stderr);
++        return -1;
++    }
++    /* Build a presence bitmap first to size one contiguous allocation. */
++    uint8_t occupied[EXEC_PAGE_COUNT / 8] = {0};
++    size_t page_count = 0;
+     for (size_t i = 0; i < nfuncs; i++) {
+-        ng_func_t *s = slot(funcs[i].addr);
+-        if (s) *s = funcs[i].fn;
++        size_t index = word_index(funcs[i].addr);
++        if (index == EXEC_WORDS || !funcs[i].fn) continue;
++        size_t page = index / EXEC_PAGE_WORDS;
++        uint8_t mask = (uint8_t)(1u << (page % 8));
++        if (!(occupied[page / 8] & mask)) {
++            occupied[page / 8] |= mask;
++            page_count++;
++        }
++    }
++    if (page_count) {
++        s_entry_bytes = page_count * EXEC_PAGE_WORDS * sizeof(*s_entries);
++        s_entries = malloc(s_entry_bytes);
++        if (!s_entries || !platform_range_writable(s_entries, s_entry_bytes)) {
++            fprintf(stderr, "[exec] cannot allocate %zu bytes for entry pages\n", s_entry_bytes);
++            s_entries = NULL;
++            goto fail;
++        }
++        memset(s_entries, 0, s_entry_bytes);
++        ng_func_t *next = s_entries;
++        for (size_t page = 0; page < EXEC_PAGE_COUNT; page++) {
++            if (!(occupied[page / 8] & (1u << (page % 8)))) continue;
++            s_entry_pages[page] = next;
++            next += EXEC_PAGE_WORDS;
++        }
++        for (size_t i = 0; i < nfuncs; i++) {
++            size_t index = word_index(funcs[i].addr);
++            if (index == EXEC_WORDS) continue;
++            ng_func_t *page = s_entry_pages[index / EXEC_PAGE_WORDS];
++            if (page) page[index % EXEC_PAGE_WORDS] = funcs[i].fn;
++        }
++        fprintf(stderr, "[exec] %zu dispatch pages: %zu bytes heap + %zu bytes page map\n",
++                page_count, s_entry_bytes, sizeof(s_entry_pages));
+     }
++
++    s_interp_only = interp_only;
++#ifndef NG_NO_MISS_LOG
++    s_hot_path = getenv("NG_DUMP_HOT");
++    if (s_hot_path && s_hot_path[0]) {
++        s_hot_table = (ng_hot_slot_t *)calloc(HOT_SLOTS, sizeof(*s_hot_table));
++    } else {
++        s_hot_path = NULL;
++    }
++#endif
+     m68k_init();
+     m68k_set_cpu_type(M68K_CPU_TYPE_68000);
++    platform_mem_checkpoint("exec_tables_ready");
++    return 0;
++
++fail:
++    fflush(stderr);
++    exec_shutdown();
++    return -1;
+ }
+ 
+ /* ---- interrupts ---- */
+@@ -118,7 +249,7 @@ void exec_event_changed(int64_t at) {
+ /* A routine was entered at an address its switch does not cover: the
+  * table and the generated code disagree, which is a recompiler bug. */
+ void ng_bad_dispatch(uint32_t pc) {
+-    fprintf(stderr, "fatal: recompiled routine entered at $%06X, which it does not contain\n", pc);
++    fprintf(stderr, "fatal: recompiled routine entered at $%06X, which it does not contain\n", (unsigned)pc);
+     abort();
+ }
+ 
+@@ -148,12 +279,22 @@ static void from_musashi(void) {
+     CPU.stopped = (uint8_t)mus_stopped();
+ }
+ 
++#ifndef NG_NO_MISS_LOG
+ static void note_miss(uint32_t a) {
+-    ng_func_t *s = slot(a);
+-    if (!s) return;
+-    size_t bit = (size_t)(s - s_tab_fixed);
+-    if (s >= s_tab_bank && s < s_tab_bank + 0x80000) bit = 0x80000 + (size_t)(s - s_tab_bank);
+-    if (s >= s_tab_bios && s < s_tab_bios + 0x10000) bit = 0x100000 + (size_t)(s - s_tab_bios);
++    size_t bit = word_index(a);
++    if (bit == EXEC_WORDS) return;
++    if (!s_miss_seen) {
++        if (s_miss_seen_failed) return;
++        s_miss_seen = malloc(EXEC_WORDS / 8);
++        if (!s_miss_seen || !platform_range_writable(s_miss_seen, EXEC_WORDS / 8)) {
++            fprintf(stderr, "[exec] cannot allocate uncovered-entry bitmap\n");
++            fflush(stderr);
++            s_miss_seen = NULL;
++            s_miss_seen_failed = 1;
++            return;
++        }
++        memset(s_miss_seen, 0, EXEC_WORDS / 8);
++    }
+     if (s_miss_seen[bit >> 3] & (1 << (bit & 7))) return;
+     s_miss_seen[bit >> 3] |= (uint8_t)(1 << (bit & 7));
+     if (s_nmiss < MISS_MAX) s_miss[s_nmiss++] = a & 0xFFFFFE;
+@@ -181,10 +322,81 @@ static void profile_print(void) {
+         char buf[128];
+         m68k_disassemble(buf, s_prof[best].pc, M68K_CPU_TYPE_68000);
+         fprintf(stderr, "[profile] %10llu interpreted from $%06X  %s\n",
+-                (unsigned long long)s_prof[best].n, s_prof[best].pc, buf);
++                (unsigned long long)s_prof[best].n, (unsigned)s_prof[best].pc, buf);
+         s_prof[best].n = 0;
+     }
+ }
++#endif
++
++#ifndef NG_NO_MISS_LOG
++static inline void hot_add(uint32_t pc, uint64_t count) {
++    if (!s_hot_table || !count) return;
++    pc &= 0xFFFFFEu;
++    uint32_t h = (pc * 2654435761u) & (HOT_SLOTS - 1u);
++    for (uint32_t i = 0; i < HOT_SLOTS; i++, h = (h + 1u) & (HOT_SLOTS - 1u)) {
++        if (s_hot_table[h].hits == 0 || s_hot_table[h].pc == pc) {
++            s_hot_table[h].pc = pc;
++            s_hot_table[h].hits += count;
++            return;
++        }
++    }
++}
++
++static int cmp_hot_desc(const void *pa, const void *pb) {
++    const ng_hot_slot_t *a = (const ng_hot_slot_t *)pa, *b = (const ng_hot_slot_t *)pb;
++    if (a->hits != b->hits) return a->hits > b->hits ? -1 : 1;
++    return a->pc < b->pc ? -1 : (a->pc > b->pc ? 1 : 0);
++}
++
++static void hot_dump(void) {
++    if (!s_hot_path || !s_hot_table) return;
++    uint64_t min_hits = 500;
++    const char *env_min = getenv("NG_HOT_MIN_HITS");
++    if (env_min && env_min[0]) {
++        unsigned long long v = strtoull(env_min, NULL, 10);
++        if (v > 0) min_hits = (uint64_t)v;
++    }
++    FILE *in = fopen(s_hot_path, "r");
++    if (in) {
++        char line[128];
++        while (fgets(line, sizeof(line), in)) {
++            char *end = NULL;
++            unsigned long pc = strtoul(line, &end, 16);
++            if (end != line) {
++                unsigned long long prev = strtoull(end, NULL, 10);
++                hot_add((uint32_t)pc, prev ? (uint64_t)prev : min_hits);
++            }
++        }
++        fclose(in);
++    }
++    size_t n = 0;
++    for (size_t i = 0; i < HOT_SLOTS; i++) {
++        if (s_hot_table[i].hits) s_hot_table[n++] = s_hot_table[i];
++    }
++    qsort(s_hot_table, n, sizeof(*s_hot_table), cmp_hot_desc);
++    FILE *out = fopen(s_hot_path, "w");
++    if (!out) {
++        fprintf(stderr, "[hot] cannot write %s\n", s_hot_path);
++        return;
++    }
++    size_t kept = 0;
++    uint64_t total_hits = 0, kept_hits = 0;
++    for (size_t i = 0; i < n; i++) total_hits += s_hot_table[i].hits;
++    for (size_t i = 0; i < n; i++) {
++        if (s_hot_table[i].hits >= min_hits) {
++            fprintf(out, "%06X %llu\n", (unsigned)s_hot_table[i].pc,
++                    (unsigned long long)s_hot_table[i].hits);
++            kept++;
++            kept_hits += s_hot_table[i].hits;
++        }
++    }
++    fclose(out);
++    fprintf(stderr, "[hot] wrote %zu/%zu PCs (hits >= %llu, %.2f%% of %llu calls) -> %s\n",
++            kept, n, (unsigned long long)min_hits,
++            total_hits ? (100.0 * (double)kept_hits / (double)total_hits) : 0.0,
++            (unsigned long long)total_hits, s_hot_path);
++}
++#endif
+ 
+ static void interpret(void) {
+     to_musashi();
+@@ -196,24 +408,31 @@ static void interpret(void) {
+         }
+     } else {
+         /* Step until control reaches code that has a native entry. */
++#ifndef NG_NO_MISS_LOG
+         note_miss(CPU.pc);
+         uint32_t prev = CPU.pc, start = CPU.pc;
+         uint64_t before = exec_interp_instrs;
++#endif
+         while (ng_cycles < ng_next_event && !mus_stopped()) {
+             ng_cycles += m68k_execute(1);
+             exec_interp_instrs++;
+             uint32_t pc = m68k_get_reg(NULL, M68K_REG_PC);
+             if (lookup(pc)) break;
++#ifndef NG_NO_MISS_LOG
+             /* A landing more than one instruction away is a jump, call,
+              * return or exception: remember it as a routine entry. */
+             if (pc < prev || pc > prev + 10) note_miss(pc);
+             prev = pc;
++#endif
+         }
++#ifndef NG_NO_MISS_LOG
+         profile_add(start, exec_interp_instrs - before);
++#endif
+     }
+     from_musashi();
+ }
+ 
++#ifndef NG_NO_VERIFY
+ /* ---- --verify: every native block is re-run in Musashi and compared ----
+  *
+  * The block runs natively with the bus logging every access to mutable
+@@ -231,7 +450,7 @@ static void report(uint32_t start, uint64_t n, const ng_cpu_t *nat, const ng_cpu
+     s_verify_fails++;
+     if (s_verify_fails > 20) return;
+     fprintf(stderr, "[verify] MISMATCH in block entered at $%06X (%llu instructions)\n",
+-            start, (unsigned long long)n);
++            (unsigned)start, (unsigned long long)n);
+     if (s_rp_bad) {
+         fprintf(stderr, "  bus: %s\n", s_rp_msg);
+         size_t m = s_rp_n > s_nilog ? s_rp_n : s_nilog;
+@@ -239,27 +458,27 @@ static void report(uint32_t start, uint64_t n, const ng_cpu_t *nat, const ng_cpu
+             char a[48] = "", b[48] = "";
+             if (i < s_rp_n)
+                 snprintf(a, sizeof(a), "%s%d $%06X=%X", s_rp[i].write ? "W" : "R", s_rp[i].size * 8,
+-                         s_rp[i].addr, s_rp[i].value);
++                         (unsigned)s_rp[i].addr, (unsigned)s_rp[i].value);
+             if (i < s_nilog)
+                 snprintf(b, sizeof(b), "%s%d $%06X=%X", s_ilog[i].write ? "W" : "R", s_ilog[i].size * 8,
+-                         s_ilog[i].addr, s_ilog[i].value);
++                         (unsigned)s_ilog[i].addr, (unsigned)s_ilog[i].value);
+             fprintf(stderr, "    native %-24s interp %s\n", a, b);
+         }
+     }
+     for (int i = 0; i < 8; i++) {
+-        if (nat->d[i] != ref->d[i]) fprintf(stderr, "  D%d native %08X interp %08X\n", i, nat->d[i], ref->d[i]);
+-        if (nat->a[i] != ref->a[i]) fprintf(stderr, "  A%d native %08X interp %08X\n", i, nat->a[i], ref->a[i]);
++        if (nat->d[i] != ref->d[i]) fprintf(stderr, "  D%d native %08X interp %08X\n", i, (unsigned)nat->d[i], (unsigned)ref->d[i]);
++        if (nat->a[i] != ref->a[i]) fprintf(stderr, "  A%d native %08X interp %08X\n", i, (unsigned)nat->a[i], (unsigned)ref->a[i]);
+     }
+-    if (nat->pc != ref->pc) fprintf(stderr, "  PC native %06X interp %06X\n", nat->pc, ref->pc);
+-    if (nat->osp != ref->osp) fprintf(stderr, "  other SP native %08X interp %08X\n", nat->osp, ref->osp);
++    if (nat->pc != ref->pc) fprintf(stderr, "  PC native %06X interp %06X\n", (unsigned)nat->pc, (unsigned)ref->pc);
++    if (nat->osp != ref->osp) fprintf(stderr, "  other SP native %08X interp %08X\n", (unsigned)nat->osp, (unsigned)ref->osp);
+     uint16_t sn, sr;
+     { ng_cpu_t t = CPU; CPU = *nat; sn = ng_get_sr(); CPU = *ref; sr = ng_get_sr(); CPU = t; }
+-    if (sn != sr) fprintf(stderr, "  SR native %04X interp %04X (XNZVC)\n", sn, sr);
++    if (sn != sr) fprintf(stderr, "  SR native %04X interp %04X (XNZVC)\n", (unsigned)sn, (unsigned)sr);
+     size_t first = steps > VERIFY_TRACE ? steps - VERIFY_TRACE : 0;
+     for (size_t i = first; i < steps; i++) {
+         char buf[128];
+         m68k_disassemble(buf, s_trace[i % VERIFY_TRACE], M68K_CPU_TYPE_68000);
+-        fprintf(stderr, "    %06X  %s\n", s_trace[i % VERIFY_TRACE], buf);
++        fprintf(stderr, "    %06X  %s\n", (unsigned)s_trace[i % VERIFY_TRACE], buf);
+     }
+ }
+ 
+@@ -274,6 +493,17 @@ static void run_verified(ng_func_t fn) {
+     uint64_t n = ng_icount - i0;
+     int64_t cycles = ng_cycles;
+ 
++    if (bus_log_failed()) {
++        fprintf(stderr, "[verify] access-log allocation failed; skipped comparison for block $%06X\n",
++                (unsigned)before.pc);
++        fflush(stderr);
++        s_verify_fails++;
++        s_verify_blocks++;
++        CPU = after;
++        ng_cycles = cycles;
++        return;
++    }
++
+     CPU = before;
+     to_musashi();
+     m68k_set_irq(0);
+@@ -309,9 +539,11 @@ static uint32_t replay_read(uint32_t a, int size) {
+         s_rp_bad = 1;
+         if (s_rp_i < s_rp_n)
+             snprintf(s_rp_msg, sizeof(s_rp_msg), "interpreter read%d $%06X where native did %s%d $%06X",
+-                     size * 8, a, s_rp[s_rp_i].write ? "write" : "read", s_rp[s_rp_i].size * 8, s_rp[s_rp_i].addr);
++                     size * 8, (unsigned)a, s_rp[s_rp_i].write ? "write" : "read", s_rp[s_rp_i].size * 8,
++                     (unsigned)s_rp[s_rp_i].addr);
+         else
+-            snprintf(s_rp_msg, sizeof(s_rp_msg), "interpreter read%d $%06X after native's last access", size * 8, a);
++            snprintf(s_rp_msg, sizeof(s_rp_msg), "interpreter read%d $%06X after native's last access",
++                     size * 8, (unsigned)a);
+     }
+     return 0;
+ }
+@@ -325,12 +557,14 @@ static void replay_write(uint32_t a, int size, uint32_t v) {
+         s_rp_bad = 1;
+         if (s_rp_i < s_rp_n)
+             snprintf(s_rp_msg, sizeof(s_rp_msg), "interpreter write%d $%06X=%X where native did %s%d $%06X=%X",
+-                     size * 8, a, v, s_rp[s_rp_i].write ? "write" : "read", s_rp[s_rp_i].size * 8,
+-                     s_rp[s_rp_i].addr, s_rp[s_rp_i].value);
++                     size * 8, (unsigned)a, (unsigned)v, s_rp[s_rp_i].write ? "write" : "read",
++                     s_rp[s_rp_i].size * 8, (unsigned)s_rp[s_rp_i].addr, (unsigned)s_rp[s_rp_i].value);
+         else
+-            snprintf(s_rp_msg, sizeof(s_rp_msg), "interpreter write%d $%06X=%X after native's last access", size * 8, a, v);
++            snprintf(s_rp_msg, sizeof(s_rp_msg), "interpreter write%d $%06X=%X after native's last access",
++                     size * 8, (unsigned)a, (unsigned)v);
+     }
+ }
++#endif
+ 
+ void exec_run(int64_t until) {
+     ng_next_event = until;
+@@ -338,9 +572,31 @@ void exec_run(int64_t until) {
+         int level = ng_irq_level();
+         if (level > CPU.ipl || level == 7) take_irq(level);
+         if (CPU.stopped) { ng_cycles = ng_next_event; break; }
++#if defined(NG_NO_VERIFY) && defined(NG_NO_MISS_LOG)
++        ng_func_t fn = lookup(CPU.pc);
++        if (fn) { fn(); }
++        else { interpret(); }
++#else
+         ng_func_t fn = s_interp_only ? NULL : lookup(CPU.pc);
+-        if (fn) { if (s_verify) run_verified(fn); else fn(); exec_native_blocks++; }
++#ifdef NG_NO_VERIFY
++        if (fn) {
++#ifndef NG_NO_MISS_LOG
++            hot_add(CPU.pc, 1);
++#endif
++            fn();
++            exec_native_blocks++;
++        }
++#else
++        if (fn) {
++#ifndef NG_NO_MISS_LOG
++            hot_add(CPU.pc, 1);
++#endif
++            if (s_verify) run_verified(fn); else fn();
++            exec_native_blocks++;
++        }
++#endif
+         else interpret();
++#endif
+     }
+ }
+ 
+@@ -354,25 +610,74 @@ void exec_reset(void) {
+ 
+ void exec_report(void) {
+     uint64_t total = exec_native_blocks + exec_interp_instrs;
++#ifndef NG_NO_VERIFY
+     if (s_verify)
+         fprintf(stderr, "[verify] %llu blocks checked, %llu mismatches\n",
+                 (unsigned long long)s_verify_blocks, (unsigned long long)s_verify_fails);
++#endif
++#ifndef NG_NO_MISS_LOG
+     if (getenv("NG_PROFILE")) profile_print();
++    hot_dump();
+     fprintf(stderr, "[exec] native blocks %llu, interpreted instructions %llu, %zu uncovered entry points\n",
+             (unsigned long long)exec_native_blocks, (unsigned long long)exec_interp_instrs, s_nmiss);
++#else
++    fprintf(stderr, "[exec] native blocks %llu, interpreted instructions %llu, 0 uncovered entry points\n",
++            (unsigned long long)exec_native_blocks, (unsigned long long)exec_interp_instrs);
++#endif
+     (void)total;
+ }
+ 
++#ifndef NG_NO_MISS_LOG
+ static int cmp_u32(const void *a, const void *b) {
+     uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+     return x < y ? -1 : x > y;
+ }
+ 
++static int grow_miss_array(uint32_t **items, size_t *capacity) {
++    if (!items || !capacity || *capacity > SIZE_MAX / 2) return -1;
++    size_t next = *capacity ? *capacity * 2 : 4096;
++    if (next > SIZE_MAX / sizeof(**items)) return -1;
++    uint32_t *grown = (uint32_t *)realloc(*items, next * sizeof(**items));
++    if (!grown) return -1; /* realloc failure leaves the original block intact. */
++    if (!platform_range_writable(grown, next * sizeof(**items))) {
++        /* realloc may already have moved/freed the old block. Do not free or
++         * dereference a result outside the platform's writable range. */
++        *items = NULL;
++        *capacity = 0;
++        return -1;
++    }
++    *items = grown;
++    *capacity = next;
++    return 0;
++}
++#endif
++
+ /* Merges this run's misses into `path`: earlier runs' entries are now
+  * recompiled and no longer miss, so overwriting would drop them. */
+ int exec_dump_misses(const char *path) {
++#ifdef NG_NO_MISS_LOG
++    (void)path;
++    fprintf(stderr, "[exec] miss logging is disabled in this build\n");
++    fflush(stderr);
++    return -1;
++#else
++    if (!path || s_nmiss > SIZE_MAX - 4096 || s_miss_seen_failed) return -1;
+     size_t cap = s_nmiss + 4096, n = 0;
+-    uint32_t *all = (uint32_t *)malloc(cap * sizeof(uint32_t));
++    if (cap == 0) cap = 4096;
++    if (cap > SIZE_MAX / sizeof(uint32_t)) return -1;
++    uint32_t *all = NULL;
++    all = (uint32_t *)malloc(cap * sizeof(uint32_t));
++    if (!all) {
++        fprintf(stderr, "[exec] cannot allocate miss output buffer\n");
++        fflush(stderr);
++        return -1;
++    }
++    if (!platform_range_writable(all, cap * sizeof(uint32_t))) {
++        fprintf(stderr, "[exec] miss output buffer is outside writable memory\n");
++        fflush(stderr);
++        all = NULL; /* Do not free an untrusted allocation result. */
++        return -1;
++    }
+     FILE *f = fopen(path, "r");
+     if (f) {
+         char line[64];
+@@ -380,29 +685,72 @@ int exec_dump_misses(const char *path) {
+             char *end;
+             unsigned long v = strtoul(line, &end, 16);
+             if (end == line) continue;
+-            if (n == cap) { cap *= 2; all = (uint32_t *)realloc(all, cap * sizeof(uint32_t)); }
++            if (n == cap && grow_miss_array(&all, &cap) != 0) {
++                fprintf(stderr, "[exec] cannot grow miss output buffer\n");
++                fflush(stderr);
++                fclose(f);
++                free_exec_allocation(all, cap * sizeof(uint32_t));
++                return -1;
++            }
+             all[n++] = (uint32_t)v;
+         }
++        if (ferror(f)) {
++            fprintf(stderr, "[exec] error reading existing miss list %s\n", path);
++            fflush(stderr);
++            fclose(f);
++            free_exec_allocation(all, cap * sizeof(uint32_t));
++            return -1;
++        }
+         fclose(f);
+     }
+     for (size_t i = 0; i < s_nmiss; i++) {
+-        if (n == cap) { cap *= 2; all = (uint32_t *)realloc(all, cap * sizeof(uint32_t)); }
++        if (n == cap && grow_miss_array(&all, &cap) != 0) {
++            fprintf(stderr, "[exec] cannot grow miss output buffer\n");
++            fflush(stderr);
++            free_exec_allocation(all, cap * sizeof(uint32_t));
++            return -1;
++        }
+         all[n++] = s_miss[i];
+     }
+     qsort(all, n, sizeof(uint32_t), cmp_u32);
+     f = fopen(path, "w");
+-    if (!f) { free(all); return -1; }
++    if (!f) {
++        fprintf(stderr, "[exec] cannot open miss output %s\n", path);
++        fflush(stderr);
++        free_exec_allocation(all, cap * sizeof(uint32_t));
++        return -1;
++    }
+     size_t written = 0;
+     for (size_t i = 0; i < n; i++)
+-        if (i == 0 || all[i] != all[i - 1]) { fprintf(f, "%06X\n", all[i]); written++; }
+-    fclose(f);
+-    free(all);
++        if (i == 0 || all[i] != all[i - 1]) { fprintf(f, "%06X\n", (unsigned)all[i]); written++; }
++    int write_error = ferror(f);
++    if (fclose(f) != 0) write_error = 1;
++    free_exec_allocation(all, cap * sizeof(uint32_t));
++    if (write_error) {
++        fprintf(stderr, "[exec] error writing miss output %s\n", path);
++        fflush(stderr);
++        return -1;
++    }
+     fprintf(stderr, "[exec] %zu new entry points; %s now lists %zu\n", s_nmiss, path, written);
+     return 0;
++#endif
+ }
+ 
+ /* ---- Musashi memory callbacks ---- */
+ 
++#ifdef NG_NO_VERIFY
++unsigned int m68k_read_memory_8(unsigned int a) { return ng_r8(a); }
++unsigned int m68k_read_memory_16(unsigned int a) { return ng_r16(a); }
++unsigned int m68k_read_memory_32(unsigned int a) { return ng_r32(a); }
++void m68k_write_memory_8(unsigned int a, unsigned int v) { ng_w8(a, (uint8_t)v); }
++void m68k_write_memory_16(unsigned int a, unsigned int v) { ng_w16(a, (uint16_t)v); }
++void m68k_write_memory_32(unsigned int a, unsigned int v) { ng_w32(a, v); }
++/* Opcode and extension-word fetches: never logged, never replayed. */
++unsigned int m68k_read_immediate_16(unsigned int a) { return ng_r16(a); }
++unsigned int m68k_read_immediate_32(unsigned int a) {
++    return (m68k_read_immediate_16(a) << 16) | m68k_read_immediate_16(a + 2);
++}
++#else
+ unsigned int m68k_read_memory_8(unsigned int a) { return s_replay ? replay_read(a, 1) : ng_r8(a); }
+ unsigned int m68k_read_memory_16(unsigned int a) { return s_replay ? replay_read(a, 2) : ng_r16(a); }
+ unsigned int m68k_read_memory_32(unsigned int a) {
+@@ -426,6 +774,7 @@ unsigned int m68k_read_immediate_16(unsigned int a) { return s_replay ? bus_peek
+ unsigned int m68k_read_immediate_32(unsigned int a) {
+     return (m68k_read_immediate_16(a) << 16) | m68k_read_immediate_16(a + 2);
+ }
++#endif
+ /* PC-relative operands are data reads, same as the native side's. */
+ unsigned int m68k_read_pcrelative_8(unsigned int a) { return m68k_read_memory_8(a); }
+ unsigned int m68k_read_pcrelative_16(unsigned int a) { return m68k_read_memory_16(a); }
+diff --git a/src/lspc.c b/src/lspc.c
+index adf6bfd..ee581a4 100644
+--- a/src/lspc.c
++++ b/src/lspc.c
+@@ -23,6 +23,10 @@
+ 
+ uint16_t lspc_vram[0x10000];
+ uint8_t  lspc_anim_counter;
++uint32_t lspc_sprite_controls_revision;
++uint32_t lspc_fix_map_revision;
++uint8_t  lspc_fix_midframe_dirty;
++uint8_t  lspc_sprite_midframe_dirty;
+ 
+ static uint16_t s_addr, s_mod;
+ static uint8_t  s_anim_speed, s_anim_frames, s_anim_disabled;
+@@ -43,6 +47,10 @@ static uint32_t vram_index(uint16_t a) {
+ 
+ void lspc_reset(void) {
+     memset(lspc_vram, 0, sizeof(lspc_vram));
++    lspc_sprite_controls_revision++;
++    lspc_fix_map_revision++;
++    lspc_fix_midframe_dirty = 0;
++    lspc_sprite_midframe_dirty = 0;
+     s_addr = 0; s_mod = 1;
+     s_anim_speed = 0; s_anim_frames = 0; s_anim_disabled = 0; lspc_anim_counter = 0;
+     s_timer_ctrl = 0; s_timer_reload = 0; s_timer_deadline = INT64_MAX;
+@@ -94,10 +102,25 @@ uint16_t lspc_read(uint32_t addr) {
+ void lspc_write(uint32_t addr, uint16_t v) {
+     switch (addr & 0xE) {
+     case 0x0: s_addr = v; break;
+-    case 0x2:
+-        lspc_vram[vram_index(s_addr)] = v;
++    case 0x2: {
++        uint32_t index = vram_index(s_addr);
++        if (lspc_vram[index] != v) {
++            if (index >= 0x8000 && index < 0x8600)
++                lspc_sprite_controls_revision++;
++            else if (index >= 0x7000 && index < 0x7500)
++                lspc_fix_map_revision++;
++            int vp = ng_vpos();
++            if (vp >= NG_FIRST_VISIBLE && vp < NG_VBLANK_LINE) {
++                if (index >= 0x7000 && index < 0x7500)
++                    lspc_fix_midframe_dirty = 1;
++                else if (index < 0x7000 || (index >= 0x8000 && index < 0x8600))
++                    lspc_sprite_midframe_dirty = 1;
++            }
++        }
++        lspc_vram[index] = v;
+         s_addr = (uint16_t)((s_addr & 0x8000) | ((s_addr + s_mod) & 0x7FFF));
+         break;
++    }
+     case 0x4: s_mod = v; break;
+     case 0x6:
+         s_anim_speed = (uint8_t)(v >> 8);
+diff --git a/src/neogeo.c b/src/neogeo.c
+index 3d16236..4d2d6b8 100644
+--- a/src/neogeo.c
++++ b/src/neogeo.c
+@@ -10,22 +10,30 @@
+  * are reproducible: `<frame>[-<end>] <button>[+<button>...]`, one per line.
+  */
+ #include "ng_internal.h"
++#include "ng_profile_3ds.h"
+ #include <neogeorecomp/bus.h>
+ #include "romload.h"
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <limits.h>
+ 
+ int64_t ng_frame_start;
+ 
++#ifdef __3DS__
++static uint16_t s_fb16[NG_SCREEN_W * NG_SCREEN_H] __attribute__((aligned(32)));
++static uint32_t *s_fb32;
++static bool s_last_frame_gpu;
++#else
+ static uint32_t s_fb[NG_SCREEN_W * NG_SCREEN_H];
++#endif
+ 
+ /* ---- options ---- */
+ 
+ #define MAX_SHOTS 64
+ typedef struct {
+     const char *rom_path, *bios_path, *record, *input, *dump_misses, *bios_name, *wav;
+-    int headless, interp, verify, scale, mute;
++    int headless, interp, verify, z80_interp, scale, mute;
+     long frames;
+     struct { long frame; const char *path; } shots[MAX_SHOTS];
+     int nshots;
+@@ -43,6 +51,7 @@ static void usage(const char *prog) {
+         "  --screenshot N:FILE   save frame N as PNG (repeatable)\n"
+         "  --input FILE          scripted input (see docs/running.md)\n"
+         "  --interp              run everything in the interpreter\n"
++        "  --z80-interp          run the sound Z80 in the interpreter\n"
+         "  --verify              re-run every recompiled block in the interpreter and compare\n"
+         "  --dump-misses FILE    write interpreted entry points for the recompiler\n"
+         "  --scale N             window scale (default 3)\n"
+@@ -64,6 +73,7 @@ static int parse_args(int argc, char **argv, options_t *o) {
+         else if (!strcmp(a, "--frames") && next) { o->frames = atol(next); i++; }
+         else if (!strcmp(a, "--input") && next) { o->input = next; i++; }
+         else if (!strcmp(a, "--interp")) o->interp = 1;
++        else if (!strcmp(a, "--z80-interp")) o->z80_interp = 1;
+         else if (!strcmp(a, "--verify")) o->verify = 1;
+         else if (!strcmp(a, "--dump-misses") && next) { o->dump_misses = next; i++; }
+         else if (!strcmp(a, "--scale") && next) { o->scale = atoi(next); i++; }
+@@ -88,6 +98,15 @@ static int parse_args(int argc, char **argv, options_t *o) {
+ typedef struct { long start, end; ng_input_t in; } script_ev_t;
+ static script_ev_t *s_script;
+ static int s_nscript;
++static size_t s_script_cap;
++
++static void free_script(void) {
++    size_t bytes = s_script_cap * sizeof(*s_script);
++    if (s_script && bytes && platform_range_writable(s_script, bytes)) free(s_script);
++    s_script = NULL;
++    s_nscript = 0;
++    s_script_cap = 0;
++}
+ 
+ static int button(const char *name, ng_input_t *in) {
+     static const struct { const char *n; int kind; uint8_t bit; } map[] = {
+@@ -117,6 +136,7 @@ static int button(const char *name, ng_input_t *in) {
+ }
+ 
+ static int load_script(const char *path) {
++    free_script();
+     FILE *f = fopen(path, "r");
+     if (!f) { fprintf(stderr, "error: cannot open %s\n", path); return -1; }
+     char line[256];
+@@ -136,11 +156,49 @@ static int load_script(const char *path) {
+         for (char *tok = strtok(buttons, "+"); tok; tok = strtok(NULL, "+"))
+             if (button(tok, &ev.in)) {
+                 fprintf(stderr, "%s:%d: unknown button '%s'\n", path, lineno, tok);
+-                fclose(f); return -1;
++                fclose(f);
++                free_script();
++                return -1;
+             }
+-        s_script = (script_ev_t *)realloc(s_script, (size_t)(s_nscript + 1) * sizeof(*s_script));
++        if (s_nscript == INT_MAX || (size_t)s_nscript + 1 > SIZE_MAX / sizeof(*s_script)) {
++            fprintf(stderr, "%s:%d: too many input events\n", path, lineno);
++            fflush(stderr);
++            fclose(f);
++            free_script();
++            return -1;
++        }
++        size_t next_count = (size_t)s_nscript + 1;
++        script_ev_t *grown = (script_ev_t *)realloc(s_script, next_count * sizeof(*s_script));
++        if (!grown) {
++            fprintf(stderr, "%s:%d: cannot allocate input event\n", path, lineno);
++            fflush(stderr);
++            fclose(f);
++            free_script();
++            return -1;
++        }
++        if (!platform_range_writable(grown, next_count * sizeof(*s_script))) {
++            /* realloc can have moved the old block; do not free an untrusted
++             * result or reuse a possibly invalidated old pointer. */
++            fprintf(stderr, "%s:%d: input event allocation is outside writable memory\n",
++                    path, lineno);
++            fflush(stderr);
++            s_script = NULL;
++            s_nscript = 0;
++            s_script_cap = 0;
++            fclose(f);
++            return -1;
++        }
++        s_script = grown;
++        s_script_cap = next_count;
+         s_script[s_nscript++] = ev;
+     }
++    if (ferror(f)) {
++        fprintf(stderr, "error: cannot read input script %s\n", path);
++        fflush(stderr);
++        fclose(f);
++        free_script();
++        return -1;
++    }
+     fclose(f);
+     return 0;
+ }
+@@ -158,33 +216,109 @@ static void script_input(long frame, ng_input_t *in) {
+ 
+ /* ---- frame loop ---- */
+ 
++#ifdef __3DS__
++extern void mslug_diag(const char *stage);
++extern bool video_pica_build_gpu_scene(void);
++#define DIAG(stage) mslug_diag(stage)
++#else
++#define DIAG(stage) ((void)0)
++#endif
++
+ static void run_until(int64_t t) {
+     while (ng_cycles < t) {
+         int64_t target = t, d = lspc_timer_deadline();
+         if (d < target) target = d;
+-        if (target > ng_cycles) exec_run(target);
++        if (target > ng_cycles)
++            exec_run(target);
+         if (ng_cycles >= lspc_timer_deadline()) lspc_timer_fire();
+     }
+ }
+ 
+-static void run_frame(void) {
++#ifdef __3DS__
++static long s_diag_frame = -1;
++static void trace_first_frames(const char *stage, int line) {
++    if (s_diag_frame >= 0 && s_diag_frame < 3) {
++        fprintf(stderr, "[first-frames] frame=%ld line=%d stage=%s ng_cycles=%lld\n",
++                s_diag_frame, line, stage, (long long)ng_cycles);
++        fflush(stderr);
++    }
++}
++#define TRACE_FIRST(stage, line) trace_first_frames(stage, line)
++#else
++#define TRACE_FIRST(stage, line) ((void)0)
++#endif
++
++static void run_frame(bool draw) {
++    TRACE_FIRST("run_frame_begin", -1);
+     int64_t fs = ng_frame_start;
++#ifdef __3DS__
++    int out_y = 0;
++    const bool use_gpu = draw && ng_gpu_sprites && ng_use_rgb565;
++#endif
++    NG_PROFILE_BEGIN_EXCLUSIVE(m68k_t,
++        ng_profile_ticks[NG_PROFILE_Z80] + ng_profile_ticks[NG_PROFILE_YM2610] +
++        ng_profile_ticks[NG_PROFILE_SPRITES] + ng_profile_ticks[NG_PROFILE_FIX]);
+     for (int line = 0; line < NG_LINES_PER_FRAME; line++) {
+         int64_t ls = fs + (int64_t)line * NG_CLOCKS_PER_LINE;
++        if (line == 0 || line == 1 || line == NG_FIRST_VISIBLE || line == NG_VBLANK_LINE)
++            TRACE_FIRST("before_run_until", line);
+         run_until(ls);
+-        if (line >= NG_FIRST_VISIBLE && line < NG_VBLANK_LINE)
++        if (line == 0 || line == 1 || line == NG_FIRST_VISIBLE || line == NG_VBLANK_LINE)
++            TRACE_FIRST("after_run_until", line);
++#ifdef __3DS__
++        if (draw && line == NG_FIRST_VISIBLE)
++            video_fix_begin_frame();
++        if (draw && line == NG_VBLANK_LINE) {
++            if (use_gpu) {
++                if (video_pica_build_gpu_scene()) {
++                    s_last_frame_gpu = true;
++                } else {
++                    for (int y = 0; y < ng_render_height; y++)
++                        video_render_line_rgb565(y * NG_SCREEN_H / ng_render_height,
++                                                 s_fb16 + y * ng_render_width);
++                    s_last_frame_gpu = false;
++                }
++            } else {
++                s_last_frame_gpu = false;
++            }
++        }
++#endif
++        if (draw && line >= NG_FIRST_VISIBLE && line < NG_VBLANK_LINE) {
++#ifdef __3DS__
++            if (!use_gpu && out_y < ng_render_height &&
++                line - NG_FIRST_VISIBLE == out_y * NG_SCREEN_H / ng_render_height) {
++                if (out_y == 0) TRACE_FIRST("before_first_render_line", line);
++                if (ng_use_rgb565)
++                    video_render_line_rgb565(line - NG_FIRST_VISIBLE, s_fb16 + out_y * ng_render_width);
++                else if (s_fb32)
++                    video_render_line(line - NG_FIRST_VISIBLE, s_fb32 + out_y * ng_render_width);
++                if (out_y == 0) TRACE_FIRST("after_first_render_line", line);
++                out_y++;
++            }
++#else
+             video_render_line(line - NG_FIRST_VISIBLE, s_fb + (line - NG_FIRST_VISIBLE) * NG_SCREEN_W);
++#endif
++        }
+         if (line == NG_VBLANK_LINE) {
+             run_until(ls + NG_VBLANK_HPOS * 2);
+             lspc_vblank();
+         }
+     }
+     ng_frame_start = fs + NG_CLOCKS_PER_FRAME;
++    TRACE_FIRST("before_frame_end_run_until", NG_LINES_PER_FRAME);
+     run_until(ng_frame_start);
++    NG_PROFILE_END_EXCLUSIVE(m68k_t, NG_PROFILE_M68K,
++        ng_profile_ticks[NG_PROFILE_Z80] + ng_profile_ticks[NG_PROFILE_YM2610] +
++        ng_profile_ticks[NG_PROFILE_SPRITES] + ng_profile_ticks[NG_PROFILE_FIX]);
++    TRACE_FIRST("before_audio_sync", NG_LINES_PER_FRAME);
+     audio_sync();
++    TRACE_FIRST("after_audio_sync", NG_LINES_PER_FRAME);
+ }
+ 
+ static void power_on(void) {
++#ifdef __3DS__
++    s_last_frame_gpu = false;
++#endif
+     ng_cycles = 0;
+     ng_frame_start = 0;
+     bus_reset();
+@@ -197,78 +331,299 @@ static void power_on(void) {
+     ng_irq_pending = 4;        /* IRQ3 is asserted at power-on until the BIOS acks it */
+ }
+ 
++static void release_rom(uint8_t **ptr, size_t *size) {
++    if (!ptr || !size) return;
++    if (*ptr) {
++        if (*size && platform_range_writable(*ptr, *size))
++            free(*ptr);
++        else {
++            fprintf(stderr, "[memory] not freeing invalid ROM pointer %p (%lu bytes)\n",
++                    (void *)*ptr, (unsigned long)*size);
++            fflush(stderr);
++        }
++    }
++    *ptr = NULL;
++    *size = 0;
++}
++
++static void release_crom(uint8_t **ptr, size_t size) {
++    if (!ptr || !*ptr) return;
++    if (size && platform_range_writable(*ptr, size))
++        platform_crom_free(*ptr);
++    else {
++        fprintf(stderr, "[memory] not freeing invalid C-ROM pointer %p (%lu bytes)\n",
++                (void *)*ptr, (unsigned long)size);
++        fflush(stderr);
++    }
++    *ptr = NULL;
++}
++
+ int ng_main(int argc, char **argv, const ng_game_t *game,
+             const ng_func_entry_t *funcs, size_t nfuncs) {
+     options_t o;
++    memset(&o, 0, sizeof(o));
+     platform_early_init();
+-    if (parse_args(argc, argv, &o)) return 2;
+-    if (o.input && load_script(o.input)) return 1;
+-
+-    size_t sz, bios_sz, sfix_sz, sm1_sz, lo_sz, srom_sz, m1_sz;
+-    uint8_t *prom = ng_load_prom(o.rom_path, game);
+-    uint8_t *bios = ng_read_file(o.bios_path, o.bios_name, &bios_sz);
+-    uint8_t *sfix = ng_read_file(o.bios_path, "sfix.sfix", &sfix_sz);
+-    uint8_t *sm1 = ng_read_file(o.bios_path, "sm1.sm1", &sm1_sz);
+-    uint8_t *lo = ng_read_file(o.bios_path, "000-lo.lo", &lo_sz);
+-    uint8_t *crom = ng_load_crom(o.rom_path, game);
+-    uint8_t *srom = ng_read_file(o.rom_path, game->srom, &srom_sz);
+-    uint8_t *m1 = ng_read_file(o.rom_path, game->m1, &m1_sz);
+-    if (!prom || !bios || !sfix || !sm1 || !lo || !crom || !srom || !m1) {
+-        fprintf(stderr, "error: missing ROM files; see docs/running.md for the expected set\n");
+-        return 1;
++    free_script();
++
++    uint8_t *prom = NULL, *bios = NULL, *sfix = NULL, *sm1 = NULL;
++    uint8_t *lo = NULL, *crom = NULL, *srom = NULL, *m1 = NULL;
++    size_t prom_sz = game ? game->prom_size : 0;
++    size_t bios_sz = 0, sfix_sz = 0, sm1_sz = 0, lo_sz = 0;
++    size_t crom_sz = game ? game->crom_size : 0, srom_sz = 0, m1_sz = 0;
++    uint8_t *vrom_buffers[NG_MAX_PARTS] = {0};
++    size_t vsizes[NG_MAX_PARTS] = {0};
++    const uint8_t *vroms[NG_MAX_PARTS] = {0};
++    int nv = 0, ret = 1;
++    int video_attempted = 0, audio_attempted = 0, exec_attempted = 0;
++    int platform_attempted = 0;
++
++    if (parse_args(argc, argv, &o) != 0) {
++        ret = 2;
++        goto cleanup;
++    }
++    if (!game) {
++        fprintf(stderr, "[rom] error: no game descriptor\n");
++        fflush(stderr);
++        goto cleanup;
++    }
++    if (o.input && load_script(o.input) != 0) goto cleanup;
++
++    prom = ng_load_prom(o.rom_path, game);
++    if (!prom) goto cleanup;
++    bios = ng_read_file(o.bios_path, o.bios_name, &bios_sz);
++    if (!bios) goto cleanup;
++    if (bios_sz < 0x20000) {
++        fprintf(stderr, "[rom] error: BIOS %s is only %lu bytes; need at least 131072\n",
++                o.bios_name, (unsigned long)bios_sz);
++        fflush(stderr);
++        goto cleanup;
+     }
+-    if (bios_sz < 0x20000) { fprintf(stderr, "error: %s is not a 128 KB system ROM\n", o.bios_name); return 1; }
+     ng_swap16(bios, 0x20000);
+-    (void)sz;
++    DIAG("5. BIOS carregada");
++
++    sfix = ng_read_file(o.bios_path, "sfix.sfix", &sfix_sz);
++    if (!sfix) goto cleanup;
++    if (sfix_sz < 0x20000) {
++        fprintf(stderr, "[rom] error: SFIX is only %lu bytes; need at least 131072\n",
++                (unsigned long)sfix_sz);
++        fflush(stderr);
++        goto cleanup;
++    }
++    sm1 = ng_read_file(o.bios_path, "sm1.sm1", &sm1_sz);
++    if (!sm1) goto cleanup;
++    if (sm1_sz < 0x20000) {
++        fprintf(stderr, "[rom] error: SM1 is only %lu bytes; need at least 131072\n",
++                (unsigned long)sm1_sz);
++        fflush(stderr);
++        goto cleanup;
++    }
++    lo = ng_read_file(o.bios_path, "000-lo.lo", &lo_sz);
++    if (!lo) goto cleanup;
++    if (lo_sz < sizeof(uint8_t) * 0x10000) {
++        fprintf(stderr, "[rom] error: zoom ROM is only %lu bytes; need at least 65536\n",
++                (unsigned long)lo_sz);
++        fflush(stderr);
++        goto cleanup;
++    }
++
++#ifdef __3DS__
++    uint64_t crom_begin = svcGetSystemTick();
++#endif
++    crom = ng_load_crom(o.rom_path, game);
++#ifdef __3DS__
++    fprintf(stderr, "[profile] crom_load_us=%llu\n",
++            (unsigned long long)((svcGetSystemTick() - crom_begin) * 1000000u /
++                                 SYSCLOCK_ARM11));
++#endif
++    if (!crom) goto cleanup;
++    srom = ng_read_file(o.rom_path, game->srom, &srom_sz);
++    if (!srom) goto cleanup;
++    m1 = ng_read_file(o.rom_path, game->m1, &m1_sz);
++    if (!m1) goto cleanup;
++    if (srom_sz == 0 || srom_sz % 32 != 0 || m1_sz == 0) {
++        fprintf(stderr,
++                "[rom] error: invalid cart ROM sizes S=%lu M1=%lu\n",
++                (unsigned long)srom_sz, (unsigned long)m1_sz);
++        fflush(stderr);
++        goto cleanup;
++    }
+ 
+-    const uint8_t *vroms[NG_MAX_PARTS];
+-    size_t vsizes[NG_MAX_PARTS];
+-    int nv = 0;
+     for (; nv < NG_MAX_PARTS && game->vrom[nv]; nv++) {
+-        uint8_t *v = ng_read_file(o.rom_path, game->vrom[nv], &vsizes[nv]);
+-        if (!v) return 1;
+-        vroms[nv] = v;
++        vrom_buffers[nv] = ng_read_file(o.rom_path, game->vrom[nv], &vsizes[nv]);
++        if (!vrom_buffers[nv]) goto cleanup;
++        vroms[nv] = vrom_buffers[nv];
+     }
++    platform_mem_checkpoint("roms_loaded");
++    DIAG("6. ROMs carregadas");
+ 
+     ng_board_t board = {prom, game->prom_size, bios, 1};
+     bus_init(&board);
+     io_reset(1);
+-    video_load(crom, game->crom_size, srom, srom_sz, sfix, lo);
+-    free(crom);
+-    audio_init(m1, m1_sz, sm1, vroms, vsizes, nv);
+-    exec_init(funcs, nfuncs, o.interp || nfuncs == 0);
++    video_attempted = 1;
++    if (video_load(crom, game->crom_size, srom, srom_sz, sfix, lo) != 0) {
++        fprintf(stderr, "[video] error: cannot initialize video data\n");
++        fflush(stderr);
++        goto cleanup;
++    }
++    crom = NULL; /* video_load owns it after success */
++    platform_mem_checkpoint("video_loaded");
++    /* FIX graphics and zoom data have now been decoded/copied into video-owned
++     * storage; release their source ROM buffers before audio initialization. */
++    release_rom(&srom, &srom_sz);
++    release_rom(&sfix, &sfix_sz);
++    release_rom(&lo, &lo_sz);
++
++    audio_attempted = 1;
++    if (audio_init(m1, m1_sz, sm1, vroms, vsizes, nv) != 0) {
++        fprintf(stderr, "[audio] error: audio core initialization failed\n");
++        fflush(stderr);
++        goto cleanup;
++    }
++    if (o.z80_interp) {
++        extern bool ng_z80_interp_mode;
++        ng_z80_interp_mode = true;
++    }
++    exec_attempted = 1;
++    if (exec_init(funcs, nfuncs, o.interp || nfuncs == 0) != 0) {
++        fprintf(stderr, "[exec] error: cannot initialize execution tables\n");
++        fflush(stderr);
++        goto cleanup;
++    }
++    platform_mem_checkpoint("exec_initialized");
++    DIAG("7. CPU recompilada inicializada");
+     exec_set_verify(o.verify);
+-    if (platform_init(game->title, o.scale, o.headless, o.record)) return 1;
++
++    platform_attempted = 1;
++    if (platform_init(game->title, o.scale, o.headless, o.record) != 0) {
++        fprintf(stderr, "[platform] error: frontend initialization failed\n");
++        fflush(stderr);
++        goto cleanup;
++    }
+     if (o.mute) platform_mute();
+-    if (o.wav && platform_wav(o.wav)) return 1;
++    if (o.wav && platform_wav(o.wav) != 0) goto cleanup;
+ 
+     fprintf(stderr, "[neogeorecomp] %s: %zu recompiled entry points%s\n", game->name, nfuncs,
+             (o.interp || nfuncs == 0) ? ", interpreter only" : "");
++    fflush(stderr);
++#ifdef __3DS__
++    s_fb32 = NULL;
++    if (!ng_use_rgb565) {
++        size_t fb32_bytes = (size_t)NG_SCREEN_W * NG_SCREEN_H * sizeof(uint32_t);
++        s_fb32 = (uint32_t *)malloc(fb32_bytes);
++        if (!s_fb32 || !platform_range_writable(s_fb32, fb32_bytes)) {
++            fprintf(stderr, "[video] error: cannot allocate 32-bit framebuffer\n");
++            fflush(stderr);
++            s_fb32 = NULL;
++            goto cleanup;
++        }
++        memset(s_fb32, 0, fb32_bytes);
++    }
++    video_set_render_width(ng_render_width);
++    video_set_rgb565(ng_use_rgb565);
++    video_set_skip_fix(ng_fix_pica_overlay);
++    const void *active_fb = ng_use_rgb565 ? (const void *)s_fb16 : (const void *)s_fb32;
++#endif
+     power_on();
++    DIAG("10. Loop principal iniciado");
+ 
+     static int16_t samples[4096 * 2];
++#ifdef __3DS__
++    const void *prev_fb = NULL;
++#endif
+     for (long frame = 0; o.frames < 0 || frame < o.frames; frame++) {
+         ng_input_t in;
++#ifdef __3DS__
++        s_diag_frame = frame;
++#endif
++        TRACE_FIRST("before_platform_frame", -1);
+         memset(&in, 0, sizeof(in));
++#ifdef __3DS__
++        bool draw = platform_3ds_should_draw(frame);
++        if (!platform_3ds_begin_frame(&in)) break;
++        const bool zero_lag = platform_3ds_zero_lag_enabled();
++        if (!zero_lag && draw && prev_fb) {
++            platform_3ds_present_frame(prev_fb);
++            prev_fb = NULL;
++        }
++#else
++        bool draw = true;
+         if (!platform_frame(frame == 0 ? NULL : s_fb, &in)) break;
++#endif
++        TRACE_FIRST("after_platform_frame", -1);
+         script_input(frame, &in);
+         io_set_inputs(&in);
+-        run_frame();
+-        platform_audio(samples, audio_take_samples(samples, 4096));
++        run_frame(draw);
++        TRACE_FIRST("before_audio_take", -1);
++        size_t sample_count = audio_take_samples(samples, 4096);
++        TRACE_FIRST("before_audio_submit", -1);
++        platform_audio(samples, sample_count);
++        TRACE_FIRST("after_audio_submit", -1);
++        ng_profile_frame_complete();
++#ifdef __3DS__
++        if (draw) ng_profile_render_complete();
++#endif
+         for (int i = 0; i < o.nshots; i++)
+             if (o.shots[i].frame == frame) {
++#ifdef __3DS__
++                if (write_png(o.shots[i].path, (const uint32_t *)active_fb, NG_SCREEN_W, NG_SCREEN_H))
++#else
+                 if (write_png(o.shots[i].path, s_fb, NG_SCREEN_W, NG_SCREEN_H))
++#endif
+                     fprintf(stderr, "error: cannot write %s\n", o.shots[i].path);
+                 else
+                     fprintf(stderr, "[neogeorecomp] frame %ld -> %s\n", frame, o.shots[i].path);
+             }
++#ifdef __3DS__
++        const void *cur_fb = draw ? (s_last_frame_gpu ? NG_GPU_FRAME_SENTINEL : active_fb) : NULL;
++        if (zero_lag) {
++            if (!platform_3ds_end_frame(cur_fb, draw))
++                break;
++        } else {
++            if (draw)
++                prev_fb = cur_fb;
++            if (!platform_3ds_end_frame(NULL, false))
++                break;
++        }
++#endif
+     }
++#ifndef __3DS__
+     platform_frame(s_fb, &(ng_input_t){0});
++#endif
+ 
+     exec_report();
+-    if (o.dump_misses) exec_dump_misses(o.dump_misses);
+-    platform_shutdown();
+-    video_shutdown();
+-    audio_shutdown();
+-    return 0;
++    if (o.dump_misses && exec_dump_misses(o.dump_misses) != 0) {
++        fprintf(stderr, "[exec] error: could not write miss list %s\n", o.dump_misses);
++        fflush(stderr);
++        goto cleanup;
++    }
++    ret = 0;
++
++cleanup:
++    platform_mem_checkpoint("cleanup_begin");
++    if (platform_attempted) platform_shutdown();
++    if (audio_attempted) audio_shutdown();
++    if (video_attempted) video_shutdown();
++    if (exec_attempted) exec_shutdown();
++#ifdef __3DS__
++    if (s_fb32) {
++        size_t fb32_bytes = (size_t)NG_SCREEN_W * NG_SCREEN_H * sizeof(uint32_t);
++        if (platform_range_writable(s_fb32, fb32_bytes))
++            free(s_fb32);
++        s_fb32 = NULL;
++    }
++#endif
++
++    release_crom(&crom, crom_sz);
++    release_rom(&prom, &prom_sz);
++    release_rom(&bios, &bios_sz);
++    release_rom(&sfix, &sfix_sz);
++    release_rom(&sm1, &sm1_sz);
++    release_rom(&lo, &lo_sz);
++    release_rom(&srom, &srom_sz);
++    release_rom(&m1, &m1_sz);
++    for (int i = 0; i < NG_MAX_PARTS; i++)
++        release_rom(&vrom_buffers[i], &vsizes[i]);
++    free_script();
++    platform_mem_checkpoint("cleanup_complete");
++    return ret;
+ }
+diff --git a/src/ng_internal.h b/src/ng_internal.h
+index 7031a9e..f4abc8b 100644
+--- a/src/ng_internal.h
++++ b/src/ng_internal.h
+@@ -46,6 +46,8 @@ int64_t  lspc_timer_deadline(void);
+ void     lspc_timer_fire(void);
+ extern uint16_t lspc_vram[0x10000];
+ extern uint8_t  lspc_anim_counter;
++extern uint32_t lspc_sprite_controls_revision;
++extern uint32_t lspc_fix_map_revision;
+ 
+ /* ---- palette RAM (video.c) ---- */
+ uint16_t pal_read(uint32_t addr);
+@@ -56,8 +58,41 @@ void     pal_select_bank(int bank);
+ int  video_load(const uint8_t *crom, size_t crom_size, const uint8_t *srom, size_t srom_size,
+                 const uint8_t *sfix, const uint8_t *zoom_rom);
+ void video_set_fix_bios(int bios);       /* 1 = BIOS SFIX, 0 = cart S ROM */
++void video_set_render_width(int width);
+ void video_render_line(int line, uint32_t *row);   /* line 0..223 */
+ void video_shutdown(void);
++#ifdef __3DS__
++extern int ng_render_width, ng_render_height, ng_frame_skip;
++extern int ng_use_rgb565, ng_fix_pica_overlay, ng_gpu_sprites;
++extern uint8_t lspc_sprite_midframe_dirty;
++void video_set_rgb565(int on);
++void video_set_skip_fix(int skip);
++void video_render_line_rgb565(int line, uint16_t *row);
++void video_fix_begin_frame(void);
++typedef struct {
++    const uint8_t *gfx;
++    const uint8_t *nz;
++    size_t tiles;
++    const uint16_t *pens5551;
++    uint32_t pal_revision;
++    int use_bios;
++    int midframe_dirty;
++} ng_fix_state_t;
++void video_get_fix_state(ng_fix_state_t *out);
++
++typedef struct {
++    const uint16_t *pens5551;
++    const uint32_t *pens32;
++    const uint32_t *pal_gen;
++    uint32_t pal_bank_gen;
++    const uint8_t *zoom_rom;
++    uint32_t spr_tiles_mask;
++    uint8_t anim_counter;
++    uint8_t midframe_dirty;
++} ng_video_gpu_state_t;
++void video_get_gpu_state(ng_video_gpu_state_t *out);
++const uint8_t *video_get_sprite_tile(uint32_t code, uint16_t *nonempty_out);
++#endif
+ 
+ /* ---- I/O ports, system latch, RTC (io.c) ---- */
+ void    io_reset(int mvs);
+@@ -74,11 +109,19 @@ void    audio_command(uint8_t cmd);      /* 68k write to $320000 */
+ uint8_t audio_reply(void);               /* 68k read of $320000 */
+ void    audio_select_bios_rom(int bios); /* SM1 vs cart M1 */
+ size_t  audio_take_samples(int16_t *out, size_t max_frames);  /* stereo, NG_AUDIO_RATE */
++void    ng_audio_set_mode(bool offload_ym, bool synth_disabled);
++void    ng_audio_set_half_rate(bool half_rate);
++void    ng_audio_set_v8_sync(bool v8_sync);
++void    ng_audio_set_offload_kick_cb(void (*kick_cb)(void), void (*yield_cb)(void));
++size_t  ng_audio_offload_step(int16_t *out, size_t max_frames);
++bool    ng_audio_offload_pending(void);
++bool    ng_audio_offload_active(void);
+ #define NG_AUDIO_RATE 55555                  /* the YM2610's: 8 MHz / 144 */
+ void    audio_shutdown(void);
+ 
+ /* ---- execution engine (exec.c) ---- */
+-void exec_init(const ng_func_entry_t *funcs, size_t nfuncs, int interp_only);
++int  exec_init(const ng_func_entry_t *funcs, size_t nfuncs, int interp_only);
++void exec_shutdown(void);
+ void exec_reset(void);
+ void exec_run(int64_t until);            /* run the 68000 until ng_cycles >= until */
+ void exec_report(void);
+@@ -88,10 +131,40 @@ void exec_irq_changed(void);            /* an IRQ line changed (tell Musashi if
+ void exec_event_changed(int64_t at);    /* an event was scheduled; end the slice early if needed */
+ extern uint64_t exec_native_blocks, exec_interp_instrs;
+ 
++/* ---- temporary bus verification log (bus.c) ---- */
++bool bus_log_failed(void);
++
+ /* ---- host platform (platform.c) ---- */
+ void platform_early_init(void);       /* crash reporting; call first */
++void *platform_crom_alloc(size_t size);
++void  platform_crom_free(void *ptr);
++#if defined(__has_attribute)
++#  if __has_attribute(access)
++#    define NG_ACCESS_NONE_1 __attribute__((access(none, 1)))
++#  endif
++#endif
++#ifndef NG_ACCESS_NONE_1
++#  if defined(__GNUC__) && __GNUC__ >= 10
++#    define NG_ACCESS_NONE_1 __attribute__((access(none, 1)))
++#  else
++#    define NG_ACCESS_NONE_1
++#  endif
++#endif
++bool  platform_range_writable(const void *ptr, size_t size) NG_ACCESS_NONE_1;
++#undef NG_ACCESS_NONE_1
++void  platform_mem_checkpoint(const char *stage);
+ int  platform_init(const char *title, int scale, int headless, const char *record_path);
+ bool platform_frame(const uint32_t *fb, ng_input_t *in);  /* false = quit */
++#ifdef __3DS__
++#ifndef NG_GPU_FRAME_SENTINEL
++#define NG_GPU_FRAME_SENTINEL ((const void *)(uintptr_t)1)
++#endif
++bool platform_3ds_should_draw(long frame);
++bool platform_3ds_begin_frame(ng_input_t *in);
++bool platform_3ds_present_frame(const void *fb);
++bool platform_3ds_zero_lag_enabled(void);
++bool platform_3ds_end_frame(const void *fb, bool draw);
++#endif
+ void platform_audio(const int16_t *samples, size_t frames);
+ int  platform_wav(const char *path);      /* also write the audio to a WAV file */
+ void platform_mute(void);                 /* no sound from the window */
+diff --git a/src/platform.c b/src/platform.c
+index 95c3e41..68ca1e8 100644
+--- a/src/platform.c
++++ b/src/platform.c
+@@ -58,6 +58,25 @@ static LONG WINAPI crash_handler(EXCEPTION_POINTERS *ep) {
+ 
+ static int s_headless;
+ 
++/* Desktop keeps the C ROM in the ordinary process heap. The 3DS backend
++ * overrides these with its application/linear-memory policy. */
++void *platform_crom_alloc(size_t size) {
++    return size ? malloc(size) : NULL;
++}
++
++void platform_crom_free(void *ptr) {
++    free(ptr);
++}
++
++bool platform_range_writable(const void *ptr, size_t size) {
++    (void)size;
++    return ptr != NULL;
++}
++
++void platform_mem_checkpoint(const char *stage) {
++    (void)stage;
++}
++
+ void platform_early_init(void) {
+ #ifdef _WIN32
+     SetUnhandledExceptionFilter(crash_handler);
+diff --git a/src/romload.c b/src/romload.c
+index aa1708a..873720d 100644
+--- a/src/romload.c
++++ b/src/romload.c
+@@ -1,66 +1,347 @@
+ /*
+- * romload.c - reads a set's ROM files into the regions the board expects.
++ * romload.c - reads and validates a set's ROM files into Neo Geo regions.
+  * Shared by the runtime (neogeo.c) and the recompiler, so both see the
+  * program exactly the same way.
+  */
+ #include "romload.h"
++#include "ng_internal.h"
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <stdint.h>
++#include <limits.h>
+ 
+-uint8_t *ng_read_file(const char *dir, const char *name, size_t *size) {
+-    char path[1024];
+-    snprintf(path, sizeof(path), "%s/%s", dir, name);
+-    FILE *f = fopen(path, "rb");
+-    if (!f) { fprintf(stderr, "error: cannot open %s\n", path); return NULL; }
+-    fseek(f, 0, SEEK_END);
+-    long n = ftell(f);
+-    fseek(f, 0, SEEK_SET);
+-    uint8_t *buf = (uint8_t *)malloc((size_t)n);
+-    if (fread(buf, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(buf); return NULL; }
+-    fclose(f);
++#define NG_ROM_PATH_MAX 1024
++#define NG_CROM_CHUNK   4096
++
++static void rom_log_error(const char *what, const char *path) {
++    fprintf(stderr, "[rom] error: %s: %s\n", what, path ? path : "(null)");
++    fflush(stderr);
++}
++
++static int make_path(char *out, size_t cap, const char *dir, const char *name) {
++    if (!out || cap == 0 || !dir || !name || !*name) {
++        rom_log_error("invalid path arguments", name);
++        return -1;
++    }
++    int n = snprintf(out, cap, "%s/%s", dir, name);
++    if (n < 0 || (size_t)n >= cap) {
++        rom_log_error("path is too long", name);
++        return -1;
++    }
++    return 0;
++}
++
++static int file_size_and_rewind(FILE *file, const char *path, size_t *size) {
++    if (!file || !size) return -1;
++    if (fseek(file, 0, SEEK_END) != 0) {
++        rom_log_error("cannot seek to end", path);
++        return -1;
++    }
++    long n = ftell(file);
++    if (n <= 0 || (uintmax_t)n > (uintmax_t)SIZE_MAX) {
++        rom_log_error("invalid or unrepresentable file size", path);
++        return -1;
++    }
++    if (fseek(file, 0, SEEK_SET) != 0) {
++        rom_log_error("cannot rewind", path);
++        return -1;
++    }
+     *size = (size_t)n;
+-    return buf;
++    return 0;
++}
++
++static void free_read_buffer(uint8_t *buffer, size_t size) {
++    /* Never send an untrusted allocator result to free(). */
++    if (buffer && platform_range_writable(buffer, size)) free(buffer);
++}
++
++static void free_crom_buffer(uint8_t *buffer, size_t size) {
++    /* The platform allocator may place C ROM in a separate linear heap. */
++    if (buffer && platform_range_writable(buffer, size))
++        platform_crom_free(buffer);
++}
++
++uint8_t *ng_read_file(const char *dir, const char *name, size_t *size) {
++    char path[NG_ROM_PATH_MAX];
++    FILE *file = NULL;
++    uint8_t *buffer = NULL;
++    size_t file_size = 0;
++    int buffer_is_writable = 0;
++
++    if (size) *size = 0;
++    if (!size || make_path(path, sizeof(path), dir, name) != 0) return NULL;
++
++    file = fopen(path, "rb");
++    if (!file) {
++        rom_log_error("cannot open", path);
++        return NULL;
++    }
++    if (file_size_and_rewind(file, path, &file_size) != 0) goto fail;
++
++    fprintf(stderr, "[rom] reading %s (%lu bytes)\n", path, (unsigned long)file_size);
++    fflush(stderr);
++    platform_mem_checkpoint(name);
++
++    buffer = (uint8_t *)malloc(file_size);
++    if (!buffer) {
++        rom_log_error("allocation failed", path);
++        goto fail;
++    }
++    buffer_is_writable = platform_range_writable(buffer, file_size);
++    if (!buffer_is_writable) {
++        fprintf(stderr, "[rom] invalid destination for %s: %p (%lu bytes); not freeing it\n",
++                path, (void *)buffer, (unsigned long)file_size);
++        fflush(stderr);
++        buffer = NULL; /* Do not pass an untrusted value to free(). */
++        goto fail;
++    }
++
++    size_t read_size = fread(buffer, 1, file_size, file);
++    if (read_size != file_size || ferror(file)) {
++        fprintf(stderr, "[rom] short read for %s: %lu/%lu bytes\n", path,
++                (unsigned long)read_size, (unsigned long)file_size);
++        fflush(stderr);
++        goto fail;
++    }
++    if (fclose(file) != 0) {
++        file = NULL;
++        rom_log_error("close failed after read", path);
++        goto fail;
++    }
++    file = NULL;
++
++    *size = file_size;
++    fprintf(stderr, "[rom] read OK: %s (%lu bytes)\n", path, (unsigned long)file_size);
++    fflush(stderr);
++    platform_mem_checkpoint(name);
++    return buffer;
++
++fail:
++    if (file) fclose(file);
++    if (buffer && buffer_is_writable) free_read_buffer(buffer, file_size);
++    return NULL;
+ }
+ 
+ void ng_swap16(uint8_t *p, size_t n) {
+-    for (size_t i = 0; i + 1 < n; i += 2) { uint8_t t = p[i]; p[i] = p[i + 1]; p[i + 1] = t; }
++    if (!p) return;
++    for (size_t i = 0; i + 1 < n; i += 2) {
++        uint8_t t = p[i];
++        p[i] = p[i + 1];
++        p[i + 1] = t;
++    }
+ }
+ 
+ uint8_t *ng_load_prom(const char *dir, const ng_game_t *g) {
++    if (!g || g->prom_size == 0) {
++        rom_log_error("invalid program ROM layout", "P ROM");
++        return NULL;
++    }
++
+     uint8_t *prom = (uint8_t *)calloc(1, g->prom_size);
++    if (!prom || !platform_range_writable(prom, g->prom_size)) {
++        fprintf(stderr, "[rom] invalid P ROM allocation: %p (%lu bytes)\n",
++                (void *)prom, (unsigned long)g->prom_size);
++        fflush(stderr);
++        /* An out-of-range result is deliberately not passed to free(). */
++        return NULL;
++    }
++
+     for (int i = 0; i < NG_MAX_PARTS && g->prom[i].file; i++) {
+-        const ng_rom_part_t *p = &g->prom[i];
+-        size_t size;
+-        uint8_t *data = ng_read_file(dir, p->file, &size);
+-        if (!data) { free(prom); return NULL; }
+-        if (p->file_offset + p->length > size || p->dest_offset + p->length > g->prom_size) {
+-            fprintf(stderr, "error: %s is smaller than the layout expects\n", p->file);
+-            free(data); free(prom); return NULL;
++        const ng_rom_part_t *part = &g->prom[i];
++        char path[NG_ROM_PATH_MAX];
++        FILE *file = NULL;
++        size_t size = 0;
++
++        if (make_path(path, sizeof(path), dir, part->file) != 0) goto fail;
++        file = fopen(path, "rb");
++        if (!file) {
++            rom_log_error("cannot open", path);
++            goto fail;
++        }
++        if (file_size_and_rewind(file, path, &size) != 0) {
++            fclose(file);
++            goto fail;
++        }
++        if (part->file_offset > size || part->length > size - part->file_offset ||
++            part->dest_offset > g->prom_size || part->length > g->prom_size - part->dest_offset) {
++            rom_log_error("P ROM layout exceeds file or destination", part->file);
++            fclose(file);
++            goto fail;
++        }
++        if (part->length > 0) {
++            if (!platform_range_writable(prom + part->dest_offset, part->length)) {
++                fprintf(stderr, "[rom] invalid P ROM destination for %s: %p (%lu bytes)\n",
++                        path, (void *)(prom + part->dest_offset), (unsigned long)part->length);
++                fflush(stderr);
++                fclose(file);
++                goto fail;
++            }
++            if ((uintmax_t)part->file_offset > (uintmax_t)LONG_MAX ||
++                fseek(file, (long)part->file_offset, SEEK_SET) != 0) {
++                rom_log_error("cannot seek", path);
++                fclose(file);
++                goto fail;
++            }
++            fprintf(stderr, "[rom] reading %s (%lu bytes)\n", path, (unsigned long)part->length);
++            fflush(stderr);
++            platform_mem_checkpoint(part->file);
++
++            size_t read_size = fread(prom + part->dest_offset, 1, part->length, file);
++            if (read_size != part->length || ferror(file)) {
++                fprintf(stderr, "[rom] short read for %s: %lu/%lu bytes\n", path,
++                        (unsigned long)read_size, (unsigned long)part->length);
++                fflush(stderr);
++                fclose(file);
++                goto fail;
++            }
+         }
+-        memcpy(prom + p->dest_offset, data + p->file_offset, p->length);
+-        if (p->swap) ng_swap16(prom + p->dest_offset, p->length);
+-        free(data);
++        if (fclose(file) != 0) {
++            rom_log_error("close failed after read", path);
++            goto fail;
++        }
++        fprintf(stderr, "[rom] read OK: %s (%lu bytes)\n", path, (unsigned long)part->length);
++        fflush(stderr);
++        platform_mem_checkpoint(part->file);
++        if (part->swap) ng_swap16(prom + part->dest_offset, part->length);
+     }
+     return prom;
++
++fail:
++    free_read_buffer(prom, g->prom_size);
++    return NULL;
+ }
+ 
+-/* C ROMs come in pairs holding bitplanes 0-1 and 2-3; the renderer wants
+- * them byte-interleaved (even byte from the first file). */
++/* C ROM files carry two byte planes. Stream each pair in bounded chunks and
++ * interleave directly into the single owned C-ROM allocation. */
+ uint8_t *ng_load_crom(const char *dir, const ng_game_t *g) {
+-    uint8_t *crom = (uint8_t *)calloc(1, g->crom_size);
++    uint8_t *crom = NULL;
+     size_t at = 0;
+-    for (int i = 0; i < NG_MAX_PARTS && g->crom_pairs[i][0]; i++) {
+-        size_t s0, s1;
+-        uint8_t *a = ng_read_file(dir, g->crom_pairs[i][0], &s0);
+-        uint8_t *b = ng_read_file(dir, g->crom_pairs[i][1], &s1);
+-        if (!a || !b || s0 != s1 || at + s0 * 2 > g->crom_size) {
+-            free(a); free(b); free(crom); return NULL;
++    int saw_pair = 0, saw_terminator = 0;
++    int pair_count = 0;
++    uint8_t plane0[NG_CROM_CHUNK];
++    uint8_t plane1[NG_CROM_CHUNK];
++
++    if (!g || !dir || g->crom_size == 0 || (g->crom_size % 128) != 0) {
++        rom_log_error("invalid C ROM layout", "C ROM");
++        return NULL;
++    }
++    crom = (uint8_t *)platform_crom_alloc(g->crom_size);
++    if (!crom || !platform_range_writable(crom, g->crom_size)) {
++        fprintf(stderr, "[rom] invalid C ROM allocation: %p (%lu bytes)\n",
++                (void *)crom, (unsigned long)g->crom_size);
++        fflush(stderr);
++        return NULL; /* Keep an untrusted result away from the free path. */
++    }
++    platform_mem_checkpoint("crom_allocated");
++
++    for (; pair_count < NG_MAX_PARTS; pair_count++) {
++        int pair = pair_count;
++        const char *name0 = g->crom_pairs[pair][0];
++        const char *name1 = g->crom_pairs[pair][1];
++        char path0[NG_ROM_PATH_MAX], path1[NG_ROM_PATH_MAX];
++        FILE *file0 = NULL, *file1 = NULL;
++        size_t size0 = 0, size1 = 0;
++
++        if (!name0 && !name1) {
++            saw_terminator = 1;
++            break;
++        }
++        if (!name0 || !name1 || make_path(path0, sizeof(path0), dir, name0) != 0 ||
++            make_path(path1, sizeof(path1), dir, name1) != 0) {
++            rom_log_error("incomplete C ROM pair", name0 ? name0 : name1);
++            goto fail;
+         }
+-        for (size_t k = 0; k < s0; k++) { crom[at + 2 * k] = a[k]; crom[at + 2 * k + 1] = b[k]; }
+-        at += s0 * 2;
+-        free(a); free(b);
++
++        file0 = fopen(path0, "rb");
++        if (!file0) {
++            rom_log_error("cannot open", path0);
++            goto pair_fail;
++        }
++        file1 = fopen(path1, "rb");
++        if (!file1) {
++            rom_log_error("cannot open", path1);
++            goto pair_fail;
++        }
++        if (file_size_and_rewind(file0, path0, &size0) != 0 ||
++            file_size_and_rewind(file1, path1, &size1) != 0) {
++            goto pair_fail;
++        }
++        if (size0 != size1 || size0 % 64 != 0 || size0 > SIZE_MAX / 2 || at > g->crom_size ||
++            size0 * 2 > g->crom_size - at) {
++            fprintf(stderr,
++                    "[rom] invalid C ROM pair %s/%s: sizes=%lu/%lu output=%lu/%lu bytes\n",
++                    name0, name1, (unsigned long)size0, (unsigned long)size1,
++                    (unsigned long)at, (unsigned long)g->crom_size);
++            fflush(stderr);
++            goto pair_fail;
++        }
++
++        fprintf(stderr, "[rom] streaming pair %d: %s + %s (%lu bytes each)\n",
++                pair + 1, name0, name1, (unsigned long)size0);
++        fflush(stderr);
++        platform_mem_checkpoint(name0);
++        platform_mem_checkpoint(name1);
++
++        for (size_t offset = 0; offset < size0;) {
++            size_t chunk = size0 - offset;
++            if (chunk > sizeof(plane0)) chunk = sizeof(plane0);
++            size_t got0 = fread(plane0, 1, chunk, file0);
++            size_t got1 = fread(plane1, 1, chunk, file1);
++            if (got0 != chunk || got1 != chunk || ferror(file0) || ferror(file1)) {
++                fprintf(stderr,
++                        "[rom] short C ROM read %s/%s at %lu: %lu/%lu and %lu/%lu bytes\n",
++                        name0, name1, (unsigned long)offset, (unsigned long)got0,
++                        (unsigned long)chunk, (unsigned long)got1, (unsigned long)chunk);
++                fflush(stderr);
++                goto pair_fail;
++            }
++            for (size_t i = 0; i < chunk; i++) {
++                crom[at + 2 * (offset + i)] = plane0[i];
++                crom[at + 2 * (offset + i) + 1] = plane1[i];
++            }
++            offset += chunk;
++        }
++        if (fclose(file0) != 0) {
++            file0 = NULL;
++            rom_log_error("close failed after read", path0);
++            goto pair_fail;
++        }
++        file0 = NULL;
++        if (fclose(file1) != 0) {
++            file1 = NULL;
++            rom_log_error("close failed after read", path1);
++            goto pair_fail;
++        }
++        file1 = NULL;
++        at += size0 * 2;
++        saw_pair = 1;
++        fprintf(stderr, "[rom] pair complete: %s + %s; output=%lu/%lu bytes\n",
++                name0, name1, (unsigned long)at, (unsigned long)g->crom_size);
++        fflush(stderr);
++        platform_mem_checkpoint(name0);
++        platform_mem_checkpoint(name1);
++        continue;
++
++pair_fail:
++        if (file0) fclose(file0);
++        if (file1) fclose(file1);
++        goto fail;
+     }
++
++    if ((!saw_terminator && pair_count != NG_MAX_PARTS) || !saw_pair || at != g->crom_size) {
++        fprintf(stderr, "[rom] C ROM layout incomplete: wrote %lu/%lu bytes, pairs=%s terminator=%s\n",
++                (unsigned long)at, (unsigned long)g->crom_size,
++                saw_pair ? "yes" : "no", saw_terminator ? "yes" : "no");
++        fflush(stderr);
++        goto fail;
++    }
++    fprintf(stderr, "[rom] C ROM ready: %lu bytes\n", (unsigned long)g->crom_size);
++    fflush(stderr);
++    platform_mem_checkpoint("crom_ready");
+     return crom;
+-}
+ 
++fail:
++    free_crom_buffer(crom, g->crom_size);
++    return NULL;
++}
+diff --git a/src/video.c b/src/video.c
+index 8896d12..155831d 100644
+--- a/src/video.c
++++ b/src/video.c
+@@ -1,36 +1,72 @@
+ /*
+  * video.c — palette RAM and the per-scanline renderer.
+  *
+- * The frame loop calls video_render_line() as each visible line (vpos
+- * 16..239) is reached, so mid-frame VRAM or palette changes made from the
+- * timer IRQ land on the right lines.
++ * The frame loop calls video_render_line() (or video_render_line_rgb565() on
++ * 3DS) as each visible line (vpos 16..239) is reached, so mid-frame VRAM or
++ * palette changes made from the timer IRQ land on the right lines.
+  *
+  * Sprites follow the LSPC: 381 sprites per frame and at most 96 per line,
+- * with later sprites drawn over earlier ones. A sprite with the sticky bit
+- * set in SCB3 continues the previous one (same Y, height and vertical
+- * shrink; X advanced by the previous width). Vertical shrink goes through
+- * the L0 ROM (000-lo.lo): indexed by shrink value and line, it gives the
+- * tile and row to fetch. Horizontal shrink drops pixels in a fixed order.
+- *
+- * C ROM tiles are 16x16, 128 bytes once the odd/even ROMs are interleaved,
+- * right half first; they are decoded to one byte per pixel at load time.
++ * with later sprites drawn over earlier ones. Sticky chains, L0 vertical
++ * shrink and horizontal shrink are preserved identically across resolutions.
+  */
+ #include "ng_internal.h"
++#include "ng_profile_3ds.h"
+ #include <stdlib.h>
+ #include <string.h>
+ #include <stdio.h>
+ 
+ static uint16_t s_palram[2][0x1000];
+ static uint32_t s_pens[2][0x1000];
++#ifdef __3DS__
++static uint16_t s_pens565[2][0x1000];
++static uint16_t s_pens5551[2][0x1000];
++static uint32_t s_fix_pal_rev = 1;
++static uint32_t s_pal_gen[256];
++static uint32_t s_pal_bank_gen = 1;
++static int s_use_rgb565 = 1;
++static int s_skip_fix = 0;
++#endif
+ static int      s_pal_bank;
++extern uint8_t  lspc_fix_midframe_dirty;
++
++/* 2-way set-associative 2048-slot sprite tile cache (1024 sets, power-of-2
++ * index with no division). Each slot holds a decoded 16x16 4bpp tile plus a
++ * per-row non-zero bitmask so transparent tile rows skip immediately. */
++#define SPR_TILE_SETS 1024u
++#define SPR_TILE_WAYS 2u
++#define SPR_TILE_SLOTS (SPR_TILE_SETS * SPR_TILE_WAYS)
++static uint8_t  s_sprite_cache[SPR_TILE_SLOTS * 256u];
++static uint32_t s_sprite_tags[SPR_TILE_SLOTS];
++static uint16_t s_sprite_nonempty[SPR_TILE_SLOTS];
++static uint8_t  s_sprite_lru[SPR_TILE_SETS];
++static uint64_t s_bitplane_lut[256];
++static int      s_lut_ready;
+ 
+-static uint8_t *s_spr;          /* decoded sprites: 256 bytes per tile */
++static const uint8_t *s_crom;  /* owned until video_shutdown() */
++static size_t s_crom_size;
+ static uint32_t s_spr_tiles_mask;
+ static uint8_t *s_fix_cart, *s_fix_bios;
++static uint8_t *s_fix_cart_nz, *s_fix_bios_nz;
++static size_t   s_fix_cart_size, s_fix_bios_size;
+ static size_t   s_fix_cart_tiles;
+ static int      s_fix_use_bios = 1;
+ static uint8_t  s_zoom_rom[0x10000];
+ 
++static void free_fix_if_writable(uint8_t *ptr, size_t size) {
++    if (ptr && platform_range_writable(ptr, size)) free(ptr);
++}
++
++static void init_bitplane_lut(void) {
++    if (s_lut_ready) return;
++    for (unsigned b = 0; b < 256; b++) {
++        uint64_t v = 0;
++        for (unsigned x = 0; x < 8; x++)
++            v |= (uint64_t)((b >> x) & 1u) << (x * 8u);
++        s_bitplane_lut[b] = v;
++    }
++    s_lut_ready = 1;
++}
++
+ /* Which of a tile's 16 pixels survive horizontal shrink value n (n+1 of them). */
+ static const uint8_t s_zoom_x[16][16] = {
+     {0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0},
+@@ -53,175 +89,758 @@ static const uint8_t s_zoom_x[16][16] = {
+ 
+ /* ---- palette ---- */
+ 
+-static uint32_t color_to_argb(uint16_t w) {
++static void color_components(uint16_t w, int *r6, int *g6, int *b6) {
+     /* 5 bits per gun (4 high bits + a shared-position low bit) and a
+      * "dark" bit that removes the DAC's lowest step from all three. */
+     int dark = (w >> 15) & 1;
+     int r = ((w >> 7) & 0x1E) | ((w >> 14) & 1);
+     int g = ((w >> 3) & 0x1E) | ((w >> 13) & 1);
+     int b = ((w << 1) & 0x1E) | ((w >> 12) & 1);
+-    r = ((r << 1) | !dark) * 255 / 63;
+-    g = ((g << 1) | !dark) * 255 / 63;
+-    b = ((b << 1) | !dark) * 255 / 63;
++    *r6 = (r << 1) | !dark;
++    *g6 = (g << 1) | !dark;
++    *b6 = (b << 1) | !dark;
++}
++
++static uint32_t color_to_argb(uint16_t w) {
++    int r6, g6, b6;
++    color_components(w, &r6, &g6, &b6);
++    int r = r6 * 255 / 63;
++    int g = g6 * 255 / 63;
++    int b = b6 * 255 / 63;
+     return 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+ }
+ 
++#ifdef __3DS__
++/* PICA200 GPU_RGB565 / GX_TRANSFER_FMT_RGB565 expects R[15:11] G[10:5] B[4:0].
++ * Keep R in upper 5 bits and B in lower 5 bits (never swap R/B channels). */
++static uint16_t color_to_rgb565(uint16_t w) {
++    int r6, g6, b6;
++    color_components(w, &r6, &g6, &b6);
++    return (uint16_t)(((r6 >> 1) << 11) | (g6 << 5) | (b6 >> 1));
++}
++
++static uint16_t color_to_rgba5551(uint16_t w, int opaque) {
++    int r6, g6, b6;
++    color_components(w, &r6, &g6, &b6);
++    return (uint16_t)(((r6 >> 1) << 11) | ((g6 >> 1) << 6) | ((b6 >> 1) << 1) | (opaque ? 1u : 0u));
++}
++#endif
++
+ uint16_t pal_read(uint32_t addr) { return s_palram[s_pal_bank][(addr >> 1) & 0xFFF]; }
+ 
+ void pal_write(uint32_t addr, uint16_t v) {
+     uint32_t i = (addr >> 1) & 0xFFF;
+     s_palram[s_pal_bank][i] = v;
+-    s_pens[s_pal_bank][i] = color_to_argb(v);
++    uint32_t argb = color_to_argb(v);
++#ifdef __3DS__
++    bool changed = (s_pens[s_pal_bank][i] != argb);
++#endif
++    s_pens[s_pal_bank][i] = argb;
++#ifdef __3DS__
++    s_pens565[s_pal_bank][i] = color_to_rgb565(v);
++    uint16_t c5551 = (i & 0x0Fu) ? color_to_rgba5551(v, 1) : 0u;
++    if (s_pens5551[s_pal_bank][i] != c5551) {
++        s_pens5551[s_pal_bank][i] = c5551;
++        if ((i & 0x0Fu) != 0)
++            s_pal_gen[i >> 4]++;
++        if (i < 0x100u)
++            s_fix_pal_rev++;
++    }
++    if (changed && ((i & 0x0Fu) != 0 || i == 0xFFF)) {
++        int vp = ng_vpos();
++        if (vp >= NG_FIRST_VISIBLE && vp < NG_VBLANK_LINE) {
++            if (i < 0x100u)
++                lspc_fix_midframe_dirty = 1;
++            lspc_sprite_midframe_dirty = 1;
++        }
++    }
++#endif
+ }
+ 
+-void pal_select_bank(int bank) { s_pal_bank = bank & 1; }
++void pal_select_bank(int bank) {
++    bank &= 1;
++#ifdef __3DS__
++    if (s_pal_bank != bank) {
++        s_fix_pal_rev++;
++        s_pal_bank_gen++;
++        int vp = ng_vpos();
++        if (vp >= NG_FIRST_VISIBLE && vp < NG_VBLANK_LINE) {
++            lspc_fix_midframe_dirty = 1;
++            lspc_sprite_midframe_dirty = 1;
++        }
++    }
++#endif
++    s_pal_bank = bank;
++}
+ 
+ /* ---- loading ---- */
+ 
+-static void decode_sprites(const uint8_t *crom, size_t size) {
++static int setup_sprites(size_t size) {
++    if (size < 128 || size % 128 != 0) return -1;
+     size_t tiles = size / 128;
+-    s_spr = (uint8_t *)malloc(tiles * 256);
+-    for (size_t t = 0; t < tiles; t++) {
+-        const uint8_t *src = crom + t * 128;
+-        uint8_t *dst = s_spr + t * 256;
+-        for (int y = 0; y < 16; y++) {
+-            const uint8_t *l = src + 0x40 + y * 4, *r = src + y * 4;
+-            for (int x = 0; x < 8; x++) {
+-                dst[y * 16 + x] = (uint8_t)((((l[3] >> x) & 1) << 3) | (((l[1] >> x) & 1) << 2) |
+-                                            (((l[2] >> x) & 1) << 1) | ((l[0] >> x) & 1));
+-                dst[y * 16 + 8 + x] = (uint8_t)((((r[3] >> x) & 1) << 3) | (((r[1] >> x) & 1) << 2) |
+-                                                (((r[2] >> x) & 1) << 1) | ((r[0] >> x) & 1));
+-            }
+-        }
+-    }
++    if (tiles == 0 || tiles > UINT32_MAX) return -1;
+     /* Tile numbers are masked to the next power of two, as the address
+      * lines above the fitted ROMs are simply not connected. */
+     uint32_t pow2 = 1;
+-    while (pow2 < tiles) pow2 <<= 1;
++    while ((size_t)pow2 < tiles) {
++        if (pow2 > UINT32_MAX / 2) return -1;
++        pow2 <<= 1;
++    }
+     s_spr_tiles_mask = pow2 - 1;
++    for (size_t i = 0; i < SPR_TILE_SLOTS; i++) {
++        s_sprite_tags[i] = UINT32_MAX;
++        s_sprite_nonempty[i] = 0;
++    }
++    memset(s_sprite_lru, 0, sizeof(s_sprite_lru));
++    init_bitplane_lut();
++    return 0;
++}
++
++static inline const uint8_t *sprite_tile(uint32_t tile, uint16_t *nonempty_out) {
++    const uint32_t set = tile & (SPR_TILE_SETS - 1u);
++    const uint32_t slot0 = set * SPR_TILE_WAYS;
++    const uint32_t slot1 = slot0 + 1u;
++
++    if (s_sprite_tags[slot0] == tile) {
++        s_sprite_lru[set] = 1u;
++        *nonempty_out = s_sprite_nonempty[slot0];
++        return s_sprite_cache + (size_t)slot0 * 256u;
++    }
++    if (s_sprite_tags[slot1] == tile) {
++        s_sprite_lru[set] = 0u;
++        *nonempty_out = s_sprite_nonempty[slot1];
++        return s_sprite_cache + (size_t)slot1 * 256u;
++    }
++
++    const uint32_t way = s_sprite_lru[set] & 1u;
++    const uint32_t slot = slot0 + way;
++    s_sprite_lru[set] = (uint8_t)(way ^ 1u);
++
++    uint8_t *pixels = s_sprite_cache + (size_t)slot * 256u;
++    const uint8_t *src = s_crom + ((size_t)tile << 7);
++    uint16_t nonempty = 0;
++
++    for (int y = 0; y < 16; y++) {
++        const uint8_t *l = src + 0x40 + y * 4;
++        const uint8_t *r = src + y * 4;
++        const uint64_t pl = (s_bitplane_lut[l[3]] << 3) | (s_bitplane_lut[l[1]] << 2) |
++                            (s_bitplane_lut[l[2]] << 1) |  s_bitplane_lut[l[0]];
++        const uint64_t pr = (s_bitplane_lut[r[3]] << 3) | (s_bitplane_lut[r[1]] << 2) |
++                            (s_bitplane_lut[r[2]] << 1) |  s_bitplane_lut[r[0]];
++        uint64_t *dst = (uint64_t *)(pixels + y * 16);
++        dst[0] = pl;
++        dst[1] = pr;
++        if (pl | pr)
++            nonempty |= (uint16_t)(1u << y);
++    }
++
++    s_sprite_tags[slot] = tile;
++    s_sprite_nonempty[slot] = nonempty;
++    *nonempty_out = nonempty;
++    return pixels;
+ }
+ 
+-static uint8_t *decode_fix(const uint8_t *rom, size_t size) {
++static uint8_t *decode_fix(const uint8_t *rom, size_t size, uint8_t **nz_out) {
+     /* 8x8, 32 bytes per tile; bytes $10/$18/$00/$08 hold column pairs
+      * 0-1/2-3/4-5/6-7 for each row, left pixel in the low nibble. */
+     static const int col_off[4] = {0x10, 0x18, 0x00, 0x08};
++    if (!rom || size == 0 || size % 32 != 0) return NULL;
+     size_t tiles = size / 32;
+-    uint8_t *out = (uint8_t *)malloc(tiles * 64);
+-    for (size_t t = 0; t < tiles; t++)
++    if (tiles > SIZE_MAX / 64) return NULL;
++    size_t out_size = tiles * 64;
++    uint8_t *out = (uint8_t *)malloc(out_size);
++    if (!out || !platform_range_writable(out, out_size)) return NULL;
++    uint8_t *nz = (uint8_t *)malloc(tiles);
++    if (!nz || !platform_range_writable(nz, tiles)) {
++        free(out);
++        return NULL;
++    }
++    for (size_t t = 0; t < tiles; t++) {
++        uint8_t any = 0;
+         for (int y = 0; y < 8; y++)
+             for (int p = 0; p < 4; p++) {
+                 uint8_t b = rom[t * 32 + col_off[p] + y];
+-                out[t * 64 + y * 8 + p * 2] = b & 0x0F;
+-                out[t * 64 + y * 8 + p * 2 + 1] = b >> 4;
++                uint8_t p0 = b & 0x0F;
++                uint8_t p1 = b >> 4;
++                out[t * 64 + y * 8 + p * 2] = p0;
++                out[t * 64 + y * 8 + p * 2 + 1] = p1;
++                any |= p0 | p1;
+             }
++        nz[t] = any != 0;
++    }
++    *nz_out = nz;
+     return out;
+ }
+ 
+ int video_load(const uint8_t *crom, size_t crom_size, const uint8_t *srom, size_t srom_size,
+                const uint8_t *sfix, const uint8_t *zoom_rom) {
+-    decode_sprites(crom, crom_size);
+-    s_fix_cart = decode_fix(srom, srom_size);
++    uint8_t *fix_cart = NULL, *fix_bios = NULL;
++    uint8_t *fix_cart_nz = NULL, *fix_bios_nz = NULL;
++    size_t fix_cart_size = 0, fix_bios_size = 0;
++    video_shutdown();
++    if (!crom || crom_size < 128 || crom_size % 128 != 0 ||
++        !platform_range_writable(crom, crom_size) || !srom || srom_size == 0 ||
++        srom_size % 32 != 0 || !sfix || !zoom_rom ||
++        setup_sprites(crom_size) != 0) {
++        fprintf(stderr, "[video] invalid ROM data or C-ROM range\n");
++        fflush(stderr);
++        return -1;
++    }
++    if (srom_size / 32 > SIZE_MAX / 64) {
++        fprintf(stderr, "[video] FIX cart size overflows address space\n");
++        fflush(stderr);
++        return -1;
++    }
++    fix_cart_size = (srom_size / 32) * 64;
++    fix_bios_size = (0x20000 / 32) * 64;
++    fix_cart = decode_fix(srom, srom_size, &fix_cart_nz);
++    if (!fix_cart) {
++        fprintf(stderr, "[video] FIX cart allocation/decode failed (%lu bytes)\n",
++                (unsigned long)fix_cart_size);
++        fflush(stderr);
++        return -1;
++    }
++    fix_bios = decode_fix(sfix, 0x20000, &fix_bios_nz);
++    if (!fix_bios) {
++        fprintf(stderr, "[video] FIX BIOS allocation/decode failed (%lu bytes)\n",
++                (unsigned long)fix_bios_size);
++        fflush(stderr);
++        free_fix_if_writable(fix_cart, fix_cart_size);
++        free_fix_if_writable(fix_cart_nz, srom_size / 32);
++        return -1;
++    }
++
++    /* Transfer ownership only after every fallible allocation succeeds.
++     * On an error, ng_main remains responsible for releasing crom. */
++    s_crom = crom;
++    video_set_render_width(NG_SCREEN_W);
++    s_crom_size = crom_size;
++    s_fix_cart = fix_cart;
++    s_fix_bios = fix_bios;
++    s_fix_cart_nz = fix_cart_nz;
++    s_fix_bios_nz = fix_bios_nz;
++    s_fix_cart_size = fix_cart_size;
++    s_fix_bios_size = fix_bios_size;
+     s_fix_cart_tiles = srom_size / 32;
+-    s_fix_bios = decode_fix(sfix, 0x20000);
++    s_fix_use_bios = 1;
+     memcpy(s_zoom_rom, zoom_rom, sizeof(s_zoom_rom));
+     for (int b = 0; b < 2; b++)
+-        for (int i = 0; i < 0x1000; i++) s_pens[b][i] = color_to_argb(0);
++        for (int i = 0; i < 0x1000; i++) {
++            s_pens[b][i] = color_to_argb(0);
++#ifdef __3DS__
++            s_pens565[b][i] = color_to_rgb565(0);
++            s_pens5551[b][i] = (i & 0x0Fu) ? color_to_rgba5551(0, 1) : 0u;
++#endif
++        }
++#ifdef __3DS__
++    s_fix_pal_rev = 1;
++    memset(s_pal_gen, 0, sizeof(s_pal_gen));
++    s_pal_bank_gen = 1;
++#endif
+     return 0;
+ }
+ 
+-void video_set_fix_bios(int bios) { s_fix_use_bios = bios; }
++void video_set_fix_bios(int bios) {
++#ifdef __3DS__
++    if (s_fix_use_bios != bios) {
++        int vp = ng_vpos();
++        if (vp >= NG_FIRST_VISIBLE && vp < NG_VBLANK_LINE)
++            lspc_fix_midframe_dirty = 1;
++    }
++#endif
++    s_fix_use_bios = bios;
++}
+ 
+ void video_shutdown(void) {
+-    free(s_spr); free(s_fix_cart); free(s_fix_bios);
+-    s_spr = s_fix_cart = s_fix_bios = NULL;
++    if (s_crom && platform_range_writable(s_crom, s_crom_size))
++        platform_crom_free((void *)s_crom);
++    free_fix_if_writable(s_fix_cart, s_fix_cart_size);
++    free_fix_if_writable(s_fix_bios, s_fix_bios_size);
++    free_fix_if_writable(s_fix_cart_nz, s_fix_cart_tiles);
++    free_fix_if_writable(s_fix_bios_nz, 0x20000 / 32);
++    s_crom = NULL;
++    s_crom_size = 0;
++    s_fix_cart = s_fix_bios = NULL;
++    s_fix_cart_nz = s_fix_bios_nz = NULL;
++    s_fix_cart_size = s_fix_bios_size = 0;
++    s_fix_cart_tiles = 0;
++    s_spr_tiles_mask = 0;
+ }
+ 
+ /* ---- rendering ---- */
+ 
+-static int on_line(int scanline, int y, int rows) {
+-    if (rows > 0x20) rows = 0x20;
+-    int max_y = (y + rows * 16 - 1) & 0x1FF;
+-    if (max_y >= y) return scanline >= y && scanline <= max_y;
+-    return scanline >= y || scanline <= max_y;
++typedef struct {
++    uint16_t index, x, y;
++    uint8_t rows, zoom_x, zoom_y;
++} sprite_control_t;
++
++enum {
++    SPRITE_COUNT = 381,
++    BAND_SHIFT = 3,
++    BAND_COUNT = NG_SCREEN_H >> BAND_SHIFT, /* 28 bands of 8 scanlines */
++};
++static sprite_control_t s_active_sprites[SPRITE_COUNT];
++static uint16_t s_band_sprites[BAND_COUNT][SPRITE_COUNT];
++static uint16_t s_band_count[BAND_COUNT];
++static uint32_t s_control_revision;
++static unsigned s_active_count;
++static bool s_controls_valid;
++
++static void read_sprite_control(sprite_control_t *state, unsigned index) {
++    uint16_t ctl = lspc_vram[0x8200 + index];
++    uint16_t zoom = lspc_vram[0x8000 + index];
++    if (ctl & 0x40) {
++        state->x = (state->x + state->zoom_x + 1) & 0x1FF;
++    } else {
++        state->y = 0x200 - (ctl >> 7);
++        state->x = lspc_vram[0x8400 + index] >> 7;
++        state->zoom_y = zoom & 0xFF;
++        state->rows = ctl & 0x3F;
++    }
++    state->zoom_x = (zoom >> 8) & 0x0F;
++    state->index = index;
+ }
+ 
+-static void draw_sprites(int scanline, uint32_t *row) {
+-    const uint32_t *pens = s_pens[s_pal_bank];
+-    int x = 0, y = 0, rows = 0, zoom_y = 0, zoom_x = 0, drawn = 0;
+-
+-    for (int n = 0; n < 381; n++) {
+-        uint16_t ctl = lspc_vram[0x8200 + n];
+-        uint16_t zoom = lspc_vram[0x8000 + n];
+-        if (ctl & 0x40) {
+-            x = (x + zoom_x + 1) & 0x1FF;
+-            zoom_x = (zoom >> 8) & 0x0F;
++/* Add every visible 8-line band touched by a non-wrapping sprite span.
++ * Called in sprite order, so each band's entries retain hardware priority. */
++static void add_sprite_bands(unsigned first, unsigned last, uint16_t active_idx) {
++    if (last < NG_FIRST_VISIBLE || first >= NG_VBLANK_LINE)
++        return;
++    if (first < NG_FIRST_VISIBLE)
++        first = NG_FIRST_VISIBLE;
++    if (last >= NG_VBLANK_LINE)
++        last = NG_VBLANK_LINE - 1;
++    const unsigned first_band = (first - NG_FIRST_VISIBLE) >> BAND_SHIFT;
++    const unsigned last_band = (last - NG_FIRST_VISIBLE) >> BAND_SHIFT;
++    for (unsigned band = first_band; band <= last_band; band++)
++        s_band_sprites[band][s_band_count[band]++] = active_idx;
++}
++
++static void update_sprite_controls(void) {
++    if (s_controls_valid && s_control_revision == lspc_sprite_controls_revision)
++        return;
++    sprite_control_t state = {0};
++    s_active_count = 0;
++    memset(s_band_count, 0, sizeof(s_band_count));
++    for (unsigned i = 0; i < SPRITE_COUNT; i++) {
++        read_sprite_control(&state, i);
++        if (!state.rows)
++            continue;
++
++        /* Offscreen sprites count towards the LSPC's 96 sprites per line.
++         * They are skipped only after that count in the renderer. */
++        const uint16_t active_idx = (uint16_t)s_active_count;
++        s_active_sprites[s_active_count++] = state;
++        const unsigned height = (unsigned)state.rows * 16u;
++        if (height >= 512u) {
++            add_sprite_bands(0, 511, active_idx);
+         } else {
+-            y = 0x200 - (ctl >> 7);
+-            x = lspc_vram[0x8400 + n] >> 7;
+-            zoom_y = zoom & 0xFF;
+-            zoom_x = (zoom >> 8) & 0x0F;
+-            rows = ctl & 0x3F;
++            const unsigned first = state.y & 0x1FFu;
++            const unsigned last = first + height - 1u;
++            add_sprite_bands(first, last < 512u ? last : 511u, active_idx);
++            if (last >= 512u)
++                add_sprite_bands(0, last - 512u, active_idx);
+         }
+-        if (rows == 0 || !on_line(scanline, y, rows)) continue;
+-        if (++drawn > 96) break;
+-        if (x >= 0x140 && x <= 0x1F0) continue;
+-
+-        int sprite_line = (scanline - y) & 0x1FF;
+-        int zoom_line = sprite_line & 0xFF;
+-        int invert = sprite_line & 0x100;
+-        if (invert) zoom_line ^= 0xFF;
+-        if (rows > 0x20) {
+-            /* Height 33+: the shrunk sprite repeats down the screen. */
+-            zoom_line %= (zoom_y + 1) << 1;
+-            if (zoom_line > zoom_y) {
+-                zoom_line = ((zoom_y + 1) << 1) - 1 - zoom_line;
+-                invert = !invert;
++    }
++    s_control_revision = lspc_sprite_controls_revision;
++    s_controls_valid = true;
++}
++
++static int16_t s_x_target[NG_SCREEN_W];
++static int s_render_width = NG_SCREEN_W;
++
++void video_set_render_width(int width) {
++    if (width != 320 && width != 256 && width != 160) width = 320;
++    s_render_width = width;
++    for (int x = 0; x < NG_SCREEN_W; x++) s_x_target[x] = -1;
++    for (int x = 0; x < width; x++) s_x_target[x * NG_SCREEN_W / width] = (int16_t)x;
++}
++
++#ifdef __3DS__
++void video_set_rgb565(int on) { s_use_rgb565 = on ? 1 : 0; }
++void video_set_skip_fix(int skip) { s_skip_fix = skip ? 1 : 0; }
++void video_fix_begin_frame(void) {
++    lspc_fix_midframe_dirty = 0;
++    lspc_sprite_midframe_dirty = 0;
++}
++
++void video_get_fix_state(ng_fix_state_t *out) {
++    if (!out) return;
++    out->gfx = s_fix_use_bios ? s_fix_bios : s_fix_cart;
++    out->nz = s_fix_use_bios ? s_fix_bios_nz : s_fix_cart_nz;
++    out->tiles = s_fix_use_bios ? (0x20000u / 32u) : s_fix_cart_tiles;
++    out->pens5551 = s_pens5551[s_pal_bank];
++    out->pal_revision = s_fix_pal_rev;
++    out->use_bios = s_fix_use_bios;
++    out->midframe_dirty = lspc_fix_midframe_dirty;
++}
++
++void video_get_gpu_state(ng_video_gpu_state_t *out) {
++    if (!out) return;
++    out->pens5551 = s_pens5551[s_pal_bank];
++    out->pens32 = s_pens[s_pal_bank];
++    out->pal_gen = s_pal_gen;
++    out->pal_bank_gen = s_pal_bank_gen;
++    out->zoom_rom = s_zoom_rom;
++    out->spr_tiles_mask = s_spr_tiles_mask;
++    out->anim_counter = lspc_anim_counter;
++    out->midframe_dirty = lspc_sprite_midframe_dirty | lspc_fix_midframe_dirty;
++}
++
++const uint8_t *video_get_sprite_tile(uint32_t code, uint16_t *nonempty_out) {
++    return sprite_tile(code & s_spr_tiles_mask, nonempty_out);
++}
++#endif
++
++static inline int sprite_tile_row(const sprite_control_t *st, int scanline, uint32_t *tm_out) {
++    int sprite_line = (scanline - st->y) & 0x1FF;
++    if (sprite_line >= st->rows * 16) return -1;
++    int zoom_line = sprite_line & 0xFF;
++    int invert = sprite_line & 0x100;
++    if (invert) zoom_line ^= 0xFF;
++    if (st->rows > 0x20) {
++        int repeat = (st->zoom_y + 1) << 1;
++        if (zoom_line >= repeat) {
++            int d = zoom_line - repeat;
++            zoom_line = (d < repeat) ? d : (repeat == 2 ? (zoom_line & 1) : (d % repeat));
++        }
++        if (zoom_line > st->zoom_y) {
++            zoom_line = ((st->zoom_y + 1) << 1) - 1 - zoom_line;
++            invert = !invert;
++        }
++    }
++    int yt = s_zoom_rom[(st->zoom_y << 8) | zoom_line];
++    int tile = yt >> 4, tile_row = yt & 0x0F;
++    if (invert) { tile_row ^= 0x0F; tile ^= 0x1F; }
++    *tm_out = (uint32_t)(st->index << 6) | (uint32_t)(tile << 1);
++    return tile_row;
++}
++
++static void draw_sprites_32(int line, int scanline, uint32_t *row) {
++    const uint32_t *pens = s_pens[s_pal_bank];
++    bool legacy = false;
++#ifdef __3DS__
++    legacy = ng_profile_legacy_sprites;
++#endif
++    if (!legacy)
++        update_sprite_controls();
++
++    const unsigned band = (unsigned)line >> BAND_SHIFT;
++    const unsigned count = legacy ? SPRITE_COUNT : s_band_count[band];
++    sprite_control_t state = {0};
++    unsigned drawn = 0;
++    const int rwidth = s_render_width;
++
++    for (unsigned i = 0; i < count; i++) {
++        const sprite_control_t *stp;
++        if (legacy) {
++            read_sprite_control(&state, i);
++            if (!state.rows || (state.x >= 0x140 && state.x <= 0x1F0)) {
++                if (state.rows && ((scanline - state.y) & 0x1FF) < state.rows * 16 && ++drawn > 96)
++                    break;
++                continue;
+             }
++            stp = &state;
++        } else {
++            stp = &s_active_sprites[s_band_sprites[band][i]];
+         }
+-        int yt = s_zoom_rom[(zoom_y << 8) | zoom_line];
+-        int tile = yt >> 4, tile_row = yt & 0x0F;
+-        if (invert) { tile_row ^= 0x0F; tile ^= 0x1F; }
+ 
+-        uint32_t tm = (uint32_t)(n << 6) | (uint32_t)(tile << 1);
++        uint32_t tm;
++        int tile_row = sprite_tile_row(stp, scanline, &tm);
++        if (tile_row < 0) continue;
++        if (++drawn > 96) break;
++        if (stp->x >= 0x140 && stp->x <= 0x1F0) continue;
++
+         uint16_t attr = lspc_vram[tm + 1];
+         uint32_t code = lspc_vram[tm] | (((uint32_t)attr << 12) & 0xF0000u);
+         if (attr & 0x0008) code = (code & ~7u) | (lspc_anim_counter & 7);
+         else if (attr & 0x0004) code = (code & ~3u) | (lspc_anim_counter & 3);
+         if (attr & 0x0002) tile_row ^= 0x0F;
+ 
+-        const uint8_t *gfx = s_spr + ((size_t)(code & s_spr_tiles_mask) << 8) + (tile_row << 4);
++        uint16_t nonempty = 0;
++        const uint8_t *gfx_base = sprite_tile(code & s_spr_tiles_mask, &nonempty);
++        if (!(nonempty & (1u << tile_row))) continue;
++
++        const uint8_t *gfx = gfx_base + (tile_row << 4);
+         const uint32_t *pal = pens + ((attr >> 8) << 4);
+-        const uint8_t *zx = s_zoom_x[zoom_x];
+-        int px = x;
+-        for (int i = 0; i < 16; i++) {
+-            if (!zx[i]) continue;
+-            int c = (attr & 1) ? gfx[15 - i] : gfx[i];
+-            if (c && px < NG_SCREEN_W) row[px] = pal[c];
+-            px = (px + 1) & 0x1FF;
++        const uint8_t *zx = s_zoom_x[stp->zoom_x];
++        int px = stp->x;
++
++        if (rwidth == 320 && stp->zoom_x == 15) {
++            for (int j = 0; j < 16; j++) {
++                int c = (attr & 1) ? gfx[15 - j] : gfx[j];
++                if (c && px < NG_SCREEN_W) row[px] = pal[c];
++                px = (px + 1) & 0x1FF;
++            }
++        } else if (rwidth == 160 && stp->zoom_x == 15) {
++            int start = px & 1;
++            px = (px + start) & 0x1FF;
++            for (int j = start; j < 16; j += 2) {
++                int c = (attr & 1) ? gfx[15 - j] : gfx[j];
++                if (c && px < NG_SCREEN_W) row[px >> 1] = pal[c];
++                px = (px + 2) & 0x1FF;
++            }
++        } else {
++            for (int j = 0; j < 16; j++) {
++                if (!zx[j]) continue;
++                if (px < NG_SCREEN_W && s_x_target[px] >= 0) {
++                    int c = (attr & 1) ? gfx[15 - j] : gfx[j];
++                    if (c) row[s_x_target[px]] = pal[c];
++                }
++                px = (px + 1) & 0x1FF;
++            }
+         }
+     }
+ }
+ 
+-static void draw_fix(int scanline, uint32_t *row) {
++static void draw_fix_32(int scanline, uint32_t *row) {
+     const uint32_t *pens = s_pens[s_pal_bank];
+     const uint8_t *gfx = s_fix_use_bios ? s_fix_bios : s_fix_cart;
++    const uint8_t *nz = s_fix_use_bios ? s_fix_bios_nz : s_fix_cart_nz;
+     size_t tiles = s_fix_use_bios ? 0x20000 / 32 : s_fix_cart_tiles;
+     int map_row = scanline >> 3, y = scanline & 7;
++    const int rwidth = s_render_width;
++
+     for (int col = 0; col < 40; col++) {
+         uint16_t e = lspc_vram[0x7000 + (col << 5) + map_row];
+         uint32_t code = e & 0x0FFF;
+-        if (code >= tiles) continue;
++        if (code >= tiles || !nz[code]) continue;
+         const uint8_t *px = gfx + code * 64 + y * 8;
+         const uint32_t *pal = pens + ((e >> 12) << 4);
+-        for (int i = 0; i < 8; i++)
+-            if (px[i]) row[col * 8 + i] = pal[px[i]];
++        if (rwidth == 320) {
++            uint32_t *dst = row + col * 8;
++            for (int i = 0; i < 8; i++)
++                if (px[i]) dst[i] = pal[px[i]];
++        } else if (rwidth == 160) {
++            uint32_t *dst = row + col * 4;
++            for (int i = 0; i < 4; i++)
++                if (px[i * 2]) dst[i] = pal[px[i * 2]];
++        } else {
++            const int16_t *xt = s_x_target + col * 8;
++            for (int i = 0; i < 8; i++)
++                if (px[i] && xt[i] >= 0) row[xt[i]] = pal[px[i]];
++        }
+     }
+ }
+ 
+ void video_render_line(int line, uint32_t *row) {
+     int scanline = line + NG_FIRST_VISIBLE;
+     uint32_t backdrop = s_pens[s_pal_bank][0xFFF];
+-    for (int i = 0; i < NG_SCREEN_W; i++) row[i] = backdrop;
+-    draw_sprites(scanline, row);
+-    draw_fix(scanline, row);
++    for (int i = 0; i < s_render_width; i++) row[i] = backdrop;
++    NG_PROFILE_RENDER_LINE_BEGIN(sprites, line);
++    draw_sprites_32(line, scanline, row);
++    NG_PROFILE_RENDER_LINE_END(sprites, NG_PROFILE_SPRITES);
++#ifdef __3DS__
++    if (s_skip_fix) return;
++#endif
++    NG_PROFILE_RENDER_LINE_BEGIN(fix, line);
++    draw_fix_32(scanline, row);
++    NG_PROFILE_RENDER_LINE_END(fix, NG_PROFILE_FIX);
++}
++
++#ifdef __3DS__
++static void draw_sprites_16(int line, int scanline, uint16_t *row) {
++    const uint16_t *pens = s_pens565[s_pal_bank];
++    const bool legacy = ng_profile_legacy_sprites;
++    if (!legacy)
++        update_sprite_controls();
++
++    const unsigned band = (unsigned)line >> BAND_SHIFT;
++    const unsigned count = legacy ? SPRITE_COUNT : s_band_count[band];
++    sprite_control_t state = {0};
++    unsigned drawn = 0;
++    const int rwidth = s_render_width;
++
++    for (unsigned i = 0; i < count; i++) {
++        const sprite_control_t *stp;
++        if (legacy) {
++            read_sprite_control(&state, i);
++            if (!state.rows || (state.x >= 0x140 && state.x <= 0x1F0)) {
++                if (state.rows && ((scanline - state.y) & 0x1FF) < state.rows * 16 && ++drawn > 96)
++                    break;
++                continue;
++            }
++            stp = &state;
++        } else {
++            stp = &s_active_sprites[s_band_sprites[band][i]];
++        }
++
++        uint32_t tm;
++        int tile_row = sprite_tile_row(stp, scanline, &tm);
++        if (tile_row < 0) continue;
++        if (++drawn > 96) break;
++        if (stp->x >= 0x140 && stp->x <= 0x1F0) continue;
++
++        uint16_t attr = lspc_vram[tm + 1];
++        uint32_t code = lspc_vram[tm] | (((uint32_t)attr << 12) & 0xF0000u);
++        if (attr & 0x0008) code = (code & ~7u) | (lspc_anim_counter & 7);
++        else if (attr & 0x0004) code = (code & ~3u) | (lspc_anim_counter & 3);
++        if (attr & 0x0002) tile_row ^= 0x0F;
++
++        uint16_t nonempty = 0;
++        const uint8_t *gfx_base = sprite_tile(code & s_spr_tiles_mask, &nonempty);
++        if (!(nonempty & (1u << tile_row))) continue;
++
++        const uint8_t *gfx = gfx_base + (tile_row << 4);
++        const uint16_t *pal = pens + ((attr >> 8) << 4);
++        int px = stp->x;
++
++        if (rwidth == 320 && stp->zoom_x == 15) {
++            if (px <= 304) {
++                uint16_t *dst = row + px;
++                if (attr & 1) {
++                    for (int j = 0; j < 16; j++) {
++                        uint8_t c = gfx[15 - j];
++                        if (c) dst[j] = pal[c];
++                    }
++                } else {
++                    for (int j = 0; j < 16; j++) {
++                        uint8_t c = gfx[j];
++                        if (c) dst[j] = pal[c];
++                    }
++                }
++            } else {
++                for (int j = 0; j < 16; j++) {
++                    if (px < NG_SCREEN_W) {
++                        uint8_t c = (attr & 1) ? gfx[15 - j] : gfx[j];
++                        if (c) row[px] = pal[c];
++                    }
++                    px = (px + 1) & 0x1FF;
++                }
++            }
++        } else if (rwidth == 160 && stp->zoom_x == 15) {
++            const int start = px & 1;
++            px = (px + start) & 0x1FF;
++            if (px <= 304) {
++                uint16_t *dst = row + (px >> 1);
++                if (attr & 1) {
++                    for (int j = start, k = 0; j < 16; j += 2, k++) {
++                        uint8_t c = gfx[15 - j];
++                        if (c) dst[k] = pal[c];
++                    }
++                } else {
++                    for (int j = start, k = 0; j < 16; j += 2, k++) {
++                        uint8_t c = gfx[j];
++                        if (c) dst[k] = pal[c];
++                    }
++                }
++            } else {
++                for (int j = start; j < 16; j += 2) {
++                    if (px < NG_SCREEN_W) {
++                        uint8_t c = (attr & 1) ? gfx[15 - j] : gfx[j];
++                        if (c) row[px >> 1] = pal[c];
++                    }
++                    px = (px + 2) & 0x1FF;
++                }
++            }
++        } else if (rwidth == 256 && stp->zoom_x == 15) {
++            if (px <= 304) {
++                const int16_t *xt = s_x_target + px;
++                if (attr & 1) {
++                    for (int j = 0; j < 16; j++) {
++                        uint8_t c = gfx[15 - j];
++                        if (c) {
++                            int16_t tx = xt[j];
++                            if (tx >= 0) row[tx] = pal[c];
++                        }
++                    }
++                } else {
++                    for (int j = 0; j < 16; j++) {
++                        uint8_t c = gfx[j];
++                        if (c) {
++                            int16_t tx = xt[j];
++                            if (tx >= 0) row[tx] = pal[c];
++                        }
++                    }
++                }
++            } else {
++                for (int j = 0; j < 16; j++) {
++                    if (px < NG_SCREEN_W) {
++                        uint8_t c = (attr & 1) ? gfx[15 - j] : gfx[j];
++                        if (c) {
++                            int16_t tx = s_x_target[px];
++                            if (tx >= 0) row[tx] = pal[c];
++                        }
++                    }
++                    px = (px + 1) & 0x1FF;
++                }
++            }
++        } else if (stp->zoom_x == 15) {
++            for (int j = 0; j < 16; j++) {
++                if (px < NG_SCREEN_W && s_x_target[px] >= 0) {
++                    uint8_t c = (attr & 1) ? gfx[15 - j] : gfx[j];
++                    if (c) row[s_x_target[px]] = pal[c];
++                }
++                px = (px + 1) & 0x1FF;
++            }
++        } else if (rwidth == 320) {
++            const uint8_t *zx = s_zoom_x[stp->zoom_x];
++            for (int j = 0; j < 16; j++) {
++                if (!zx[j]) continue;
++                if (px < NG_SCREEN_W) {
++                    uint8_t c = (attr & 1) ? gfx[15 - j] : gfx[j];
++                    if (c) row[px] = pal[c];
++                }
++                px = (px + 1) & 0x1FF;
++            }
++        } else {
++            const uint8_t *zx = s_zoom_x[stp->zoom_x];
++            for (int j = 0; j < 16; j++) {
++                if (!zx[j]) continue;
++                if (px < NG_SCREEN_W && s_x_target[px] >= 0) {
++                    uint8_t c = (attr & 1) ? gfx[15 - j] : gfx[j];
++                    if (c) row[s_x_target[px]] = pal[c];
++                }
++                px = (px + 1) & 0x1FF;
++            }
++        }
++    }
++}
++
++static void draw_fix_16(int scanline, uint16_t *row) {
++    const uint16_t *pens = s_pens565[s_pal_bank];
++    const uint8_t *gfx = s_fix_use_bios ? s_fix_bios : s_fix_cart;
++    const uint8_t *nz = s_fix_use_bios ? s_fix_bios_nz : s_fix_cart_nz;
++    size_t tiles = s_fix_use_bios ? 0x20000 / 32 : s_fix_cart_tiles;
++    int map_row = scanline >> 3, y = scanline & 7;
++    const int rwidth = s_render_width;
++
++    for (int col = 0; col < 40; col++) {
++        uint16_t e = lspc_vram[0x7000 + (col << 5) + map_row];
++        uint32_t code = e & 0x0FFF;
++        if (code >= tiles || !nz[code]) continue;
++        const uint8_t *px = gfx + code * 64 + y * 8;
++        const uint16_t *pal = pens + ((e >> 12) << 4);
++        if (rwidth == 320) {
++            uint16_t *dst = row + col * 8;
++            for (int i = 0; i < 8; i++)
++                if (px[i]) dst[i] = pal[px[i]];
++        } else if (rwidth == 160) {
++            uint16_t *dst = row + col * 4;
++            for (int i = 0; i < 4; i++)
++                if (px[i * 2]) dst[i] = pal[px[i * 2]];
++        } else {
++            const int16_t *xt = s_x_target + col * 8;
++            for (int i = 0; i < 8; i++)
++                if (px[i] && xt[i] >= 0) row[xt[i]] = pal[px[i]];
++        }
++    }
++}
++
++void video_render_line_rgb565(int line, uint16_t *row) {
++    int scanline = line + NG_FIRST_VISIBLE;
++    uint16_t backdrop = s_pens565[s_pal_bank][0xFFF];
++    uint32_t backdrop2 = ((uint32_t)backdrop << 16) | backdrop;
++    uint32_t *row32 = (uint32_t *)row;
++    const int words = s_render_width >> 1;
++    for (int i = 0; i < words; i++) row32[i] = backdrop2;
++
++    NG_PROFILE_RENDER_LINE_BEGIN(sprites, line);
++    draw_sprites_16(line, scanline, row);
++    NG_PROFILE_RENDER_LINE_END(sprites, NG_PROFILE_SPRITES);
++    if (s_skip_fix) return;
++    NG_PROFILE_RENDER_LINE_BEGIN(fix, line);
++    draw_fix_16(scanline, row);
++    NG_PROFILE_RENDER_LINE_END(fix, NG_PROFILE_FIX);
+ }
++#endif
+diff --git a/src/ym2610.cpp b/src/ym2610.cpp
+index 223be40..85bce90 100644
+--- a/src/ym2610.cpp
++++ b/src/ym2610.cpp
+@@ -8,6 +8,12 @@
+  * ADPCM-A and ADPCM-B.
+  */
+ #include "ymfm_opn.h"
++#include "ym2610.h"
++#ifdef __3DS__
++#include "ng_profile_3ds.h"
++#endif
++
++#include <new>
+ #include <stdint.h>
+ #include <stddef.h>
+ 
+@@ -19,6 +25,13 @@ public:
+ 
+     uint8_t ymfm_external_read(ymfm::access_class type, uint32_t address) override {
+         if (type != ymfm::ACCESS_ADPCM_A && type != ymfm::ACCESS_ADPCM_B) return 0;
++        if (nvrom == 2) {
++            if (address < vsize0) return vrom0[address];
++            address -= vsize0;
++            return address < vsize1 ? vrom1[address] : 0;
++        }
++        if (nvrom == 1)
++            return address < vsize0 ? vrom0[address] : 0;
+         for (int i = 0; i < nvrom; i++) {
+             if (address < vsize[i]) return vrom[i][address];
+             address -= (uint32_t)vsize[i];
+@@ -29,6 +42,10 @@ public:
+     ymfm::ym2610 chip;
+     const uint8_t *vrom[8] = {};
+     size_t vsize[8] = {};
++    const uint8_t *vrom0 = nullptr;
++    const uint8_t *vrom1 = nullptr;
++    uint32_t vsize0 = 0;
++    uint32_t vsize1 = 0;
+     int nvrom = 0;
+ };
+ 
+@@ -38,12 +55,63 @@ neogeo_ym *s_chip;
+ 
+ extern "C" {
+ 
+-void ym2610_init(const uint8_t *const *vroms, const size_t *sizes, int n) {
+-    if (!s_chip) s_chip = new neogeo_ym();
+-    s_chip->nvrom = n > 8 ? 8 : n;
+-    for (int i = 0; i < s_chip->nvrom; i++) { s_chip->vrom[i] = vroms[i]; s_chip->vsize[i] = sizes[i]; }
++static bool s_half_rate = false;
++
++int ym2610_init(const uint8_t *const *vroms, const size_t *sizes, int n) {
++    if (n < 0 || n > 8 || (n > 0 && (!vroms || !sizes))) {
++        ym2610_shutdown();
++        return -1;
++    }
++    for (int i = 0; i < n; i++) {
++        if (!vroms[i] || !sizes[i]) {
++            ym2610_shutdown();
++            return -1;
++        }
++    }
++
++    if (!s_chip) {
++        neogeo_ym *chip = new (std::nothrow) neogeo_ym();
++        if (!chip)
++            return -1;
++        s_chip = chip;
++    }
++
++    /* The ROMs remain owned by ng_main. Clear old slots on reinit so no
++     * stale V-ROM pointer survives when a later game has fewer samples. */
++    for (int i = 0; i < 8; i++) {
++        s_chip->vrom[i] = i < n ? vroms[i] : nullptr;
++        s_chip->vsize[i] = i < n ? sizes[i] : 0;
++    }
++    s_chip->vrom0 = n > 0 ? vroms[0] : nullptr;
++    s_chip->vsize0 = n > 0 ? (uint32_t)sizes[0] : 0;
++    s_chip->vrom1 = n > 1 ? vroms[1] : nullptr;
++    s_chip->vsize1 = n > 1 ? (uint32_t)sizes[1] : 0;
++    s_chip->nvrom = n;
++#ifndef MSLUG_YMFM_V8
++    if (n <= 2) {
++        s_chip->chip.set_adpcm_roms(s_chip->vrom0, s_chip->vsize0,
++                                    s_chip->vrom1, s_chip->vsize1);
++    }
++#endif
+     s_chip->chip.set_fidelity(ymfm::OPN_FIDELITY_MED);
++    s_chip->chip.set_half_rate(s_half_rate);
++#ifdef __3DS__
++    s_chip->chip.set_fast_ssg(ng_profile_ym2610_fast);
++#endif
+     s_chip->chip.reset();
++    return 0;
++}
++
++void ym2610_shutdown(void) {
++    if (!s_chip)
++        return;
++    s_chip->nvrom = 0;
++    for (int i = 0; i < 8; i++) {
++        s_chip->vrom[i] = nullptr;
++        s_chip->vsize[i] = 0;
++    }
++    delete s_chip;
++    s_chip = nullptr;
+ }
+ 
+ void ym2610_reset(void) {
+@@ -61,17 +129,33 @@ uint8_t ym2610_read(int port) {
+ 
+ /* `n` stereo samples at the chip's rate (8 MHz / 144). */
+ void ym2610_generate(int16_t *out, size_t n) {
+-    ymfm::ym2610::output_data o;
+-    for (size_t i = 0; i < n; i++) {
+-        int32_t l = 0, r = 0;
+-        if (s_chip) {
+-            s_chip->chip.generate(&o);
+-            l = o.data[0] + o.data[2];
+-            r = o.data[1] + o.data[2];
++    if (!out || !n)
++        return;
++    if (!s_chip) {
++        for (size_t i = 0; i < n * 2; i++)
++            out[i] = 0;
++        return;
++    }
++    ymfm::ym2610::output_data batch[64];
++    size_t pos = 0;
++    while (pos < n) {
++        size_t chunk = n - pos;
++        if (chunk > 64) chunk = 64;
++        s_chip->chip.generate(batch, (uint32_t)chunk);
++        for (size_t i = 0; i < chunk; i++) {
++            const int32_t l = batch[i].data[0] + batch[i].data[2];
++            const int32_t r = batch[i].data[1] + batch[i].data[2];
++            out[(pos + i) * 2] = (int16_t)(l < -32768 ? -32768 : l > 32767 ? 32767 : l);
++            out[(pos + i) * 2 + 1] = (int16_t)(r < -32768 ? -32768 : r > 32767 ? 32767 : r);
+         }
+-        out[i * 2] = (int16_t)(l < -32768 ? -32768 : l > 32767 ? 32767 : l);
+-        out[i * 2 + 1] = (int16_t)(r < -32768 ? -32768 : r > 32767 ? 32767 : r);
++        pos += chunk;
+     }
+ }
+ 
++void ym2610_set_half_rate(int half) {
++    s_half_rate = (half != 0);
++    if (s_chip)
++        s_chip->chip.set_half_rate(s_half_rate);
++}
++
+ }
+diff --git a/tests/conformance/harness.c b/tests/conformance/harness.c
+index d4bfb49..b4bb842 100644
+--- a/tests/conformance/harness.c
++++ b/tests/conformance/harness.c
+@@ -31,7 +31,7 @@
+ uint8_t *ng_rmap[256];
+ uint8_t *ng_wmap[256];
+ 
+-static uint8_t s_ram0[0x10000], s_rom[0x40000], s_ram3[0x10000];
++static _Alignas(32) uint8_t s_ram0[0x10000], s_rom[0x40000], s_ram3[0x10000];
+ static int s_pass, s_fail;
+ 
+ /* The test device and unmapped space. 32-bit writes arrive as two 16-bit
+diff --git a/tools/m68krecomp/recomp.c b/tools/m68krecomp/recomp.c
+index fb42399..e9f70d0 100644
+--- a/tools/m68krecomp/recomp.c
++++ b/tools/m68krecomp/recomp.c
+@@ -28,7 +28,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
+-enum { F_SEED = 1, F_LABEL = 2 };
++enum { F_SEED = 1, F_LABEL = 2, F_HOT = 4 };
+ 
+ typedef struct {
+     const char    *name;
+@@ -116,6 +116,17 @@ static void mark_label(uint32_t a) {
+     if (r && !(a & 1)) r->flags[(a - r->base) >> 1] |= F_LABEL;
+ }
+ 
++static int s_hot_loaded;
++
++static void mark_hot(uint32_t a) {
++    a &= 0xFFFFFF;
++    region_t *r = find(a);
++    if (r && !(a & 1)) {
++        r->flags[(a - r->base) >> 1] |= F_HOT;
++        s_hot_loaded++;
++    }
++}
++
+ typedef struct { uint32_t seed; uint32_t *addrs; int n; } routine_t;
+ static routine_t *s_rt;
+ static int s_nrt, s_caprt;
+@@ -126,6 +137,143 @@ static int cmp_u32(const void *a, const void *b) {
+     return x < y ? -1 : x > y;
+ }
+ 
++static int cmp_rt_desc(const void *pa, const void *pb) {
++    const routine_t *a = (const routine_t *)pa, *b = (const routine_t *)pb;
++    if (a->n != b->n) return b->n - a->n;
++    return a->seed < b->seed ? -1 : (a->seed > b->seed ? 1 : 0);
++}
++
++static int find_region_word(uint32_t a, int *out_ri, uint32_t *out_w) {
++    a &= 0xFFFFFF;
++    if (a & 1) return 0;
++    for (int ri = 0; ri < s_nreg; ri++) {
++        region_t *r = &s_reg[ri];
++        if (a >= r->base && a < r->base + r->size) {
++            *out_ri = ri;
++            *out_w = (a - r->base) >> 1;
++            return 1;
++        }
++    }
++    return 0;
++}
++
++static int is_subset_sorted(const uint32_t *a, int na, const uint32_t *b, int nb) {
++    if (na > nb) return 0;
++    int ia = 0, ib = 0;
++    while (ia < na && ib < nb) {
++        uint32_t va = a[ia], vb = b[ib];
++        if (va == vb) { ia++; ib++; }
++        else if (va > vb) {
++            if (nb - ib < na - ia) return 0;
++            ib++;
++        } else {
++            return 0;
++        }
++    }
++    return ia == na;
++}
++
++/* Remove empty routines and routines whose sorted instruction set is a subset
++ * of an already-kept routine. Sorting descending by size and prepending at
++ * bucket heads checks the smallest potential supersets first. */
++static void dedup_routines(void) {
++    int orig_nrt = 0;
++    size_t orig_insns = 0;
++    for (int i = 0; i < s_nrt; i++) {
++        if (s_rt[i].n > 0) {
++            orig_insns += (size_t)s_rt[i].n;
++            s_rt[orig_nrt++] = s_rt[i];
++        } else {
++            free(s_rt[i].addrs);
++        }
++    }
++    s_nrt = orig_nrt;
++    if (s_nrt <= 1) return;
++
++    qsort(s_rt, (size_t)s_nrt, sizeof(routine_t), cmp_rt_desc);
++
++    typedef struct { int32_t rt; int32_t next; } dedup_node_t;
++    int32_t *reg_head[8] = {0};
++    uint32_t *reg_cnt[8] = {0};
++    for (int ri = 0; ri < s_nreg; ri++) {
++        size_t nw = s_reg[ri].size / 2;
++        reg_head[ri] = (int32_t *)malloc(nw * sizeof(int32_t));
++        reg_cnt[ri] = (uint32_t *)calloc(nw, sizeof(uint32_t));
++        if (!reg_head[ri] || !reg_cnt[ri]) abort();
++        for (size_t w = 0; w < nw; w++) reg_head[ri][w] = -1;
++    }
++
++    size_t cap_pool = orig_insns / 2 + 1024;
++    size_t npool = 0;
++    dedup_node_t *pool = (dedup_node_t *)malloc(cap_pool * sizeof(dedup_node_t));
++    if (!pool) abort();
++
++    int nkept = 0, dropped = 0;
++    size_t kept_insns = 0;
++    for (int i = 0; i < s_nrt; i++) {
++        routine_t rt = s_rt[i];
++        int32_t best_head = -1;
++        uint32_t min_cnt = UINT32_MAX;
++        for (int k = 0; k < rt.n; k++) {
++            int ri = 0;
++            uint32_t w = 0;
++            if (!find_region_word(rt.addrs[k], &ri, &w)) continue;
++            uint32_t c = reg_cnt[ri][w];
++            if (c < min_cnt) {
++                min_cnt = c;
++                best_head = reg_head[ri][w];
++                if (min_cnt == 0) break;
++            }
++        }
++
++        int subsumed = 0;
++        if (min_cnt > 0 && best_head >= 0) {
++            for (int32_t nd = best_head; nd >= 0; nd = pool[nd].next) {
++                int j = pool[nd].rt;
++                if (is_subset_sorted(rt.addrs, rt.n, s_rt[j].addrs, s_rt[j].n)) {
++                    subsumed = 1;
++                    break;
++                }
++            }
++        }
++
++        if (subsumed) {
++            free(rt.addrs);
++            dropped++;
++            continue;
++        }
++
++        int kidx = nkept++;
++        s_rt[kidx] = rt;
++        kept_insns += (size_t)rt.n;
++        for (int k = 0; k < rt.n; k++) {
++            int ri = 0;
++            uint32_t w = 0;
++            if (!find_region_word(rt.addrs[k], &ri, &w)) continue;
++            if (npool == cap_pool) {
++                cap_pool *= 2;
++                pool = (dedup_node_t *)realloc(pool, cap_pool * sizeof(dedup_node_t));
++                if (!pool) abort();
++            }
++            int32_t node_id = (int32_t)npool++;
++            pool[node_id].rt = kidx;
++            pool[node_id].next = reg_head[ri][w];
++            reg_head[ri][w] = node_id;
++            reg_cnt[ri][w]++;
++        }
++    }
++
++    free(pool);
++    for (int ri = 0; ri < s_nreg; ri++) {
++        free(reg_head[ri]);
++        free(reg_cnt[ri]);
++    }
++
++    s_nrt = nkept;
++    fprintf(stderr, "[m68krecomp] dedup: %d -> %d routines (-%d subsets), %zu -> %zu insns\n",
++            orig_nrt, s_nrt, dropped, orig_insns, kept_insns);
++}
++
+ /* Would `a` make sense as the start of code? Follows fall-through for up
+  * to 256 instructions and accepts on reaching a return or jump. Rejects
+  * illegal/line-A/line-F opcodes and `ori.b #0,d0` (the decode of zeroed
+@@ -368,14 +516,68 @@ static int write_output(const char *dir, int nfiles, const char *game) {
+                "#pragma GCC diagnostic ignored \"-Wunused-variable\"\n#endif\n", k_banner);
+     fclose(h);
+ 
+-    for (int f = 0; f < nfiles; f++) {
+-        char name[64];
+-        snprintf(name, sizeof(name), "%srecomp_%02d.c", s_prefix, f);
+-        FILE *o = open_out(dir, name);
+-        if (!o) return -1;
+-        fprintf(o, "%s/* %s, part %d of %d */\n#include \"%s\"\n", k_banner, game, f + 1, nfiles, hname);
+-        for (int i = f; i < s_nrt; i += nfiles) emit_routine(o, i);
+-        fclose(o);
++    uint8_t *hot_rt = NULL;
++    int nhot_rt = 0;
++    if (s_hot_loaded > 0 && nfiles >= 2) {
++        hot_rt = (uint8_t *)calloc((size_t)(s_nrt > 0 ? s_nrt : 1), 1);
++        for (int ri = 0; ri < s_nreg; ri++) {
++            region_t *r = &s_reg[ri];
++            for (uint32_t w = 0; w < r->size / 2; w++) {
++                if (r->owner[w] >= 0 && (r->flags[w] & F_HOT)) {
++                    int idx = r->owner[w];
++                    if (!hot_rt[idx]) { hot_rt[idx] = 1; nhot_rt++; }
++                }
++            }
++        }
++        if (nhot_rt == 0) { free(hot_rt); hot_rt = NULL; }
++    }
++
++    if (hot_rt) {
++        size_t hot_insns = 0, cold_insns = 0;
++        FILE **out_f = (FILE **)malloc((size_t)nfiles * sizeof(FILE *));
++        for (int f = 0; f < nfiles; f++) {
++            char name[64];
++            snprintf(name, sizeof(name), "%srecomp_%02d.c", s_prefix, f);
++            out_f[f] = open_out(dir, name);
++            if (!out_f[f]) {
++                for (int k = 0; k < f; k++) fclose(out_f[k]);
++                free(out_f);
++                free(hot_rt);
++                return -1;
++            }
++            if (f == 0)
++                fprintf(out_f[f], "%s/* %s, HOT part 1 of %d */\n#define NG_INLINE_ALU 1\n#include \"%s\"\n",
++                        k_banner, game, nfiles, hname);
++            else
++                fprintf(out_f[f], "%s/* %s, part %d of %d */\n#include \"%s\"\n",
++                        k_banner, game, f + 1, nfiles, hname);
++        }
++        int cold_idx = 0;
++        for (int i = 0; i < s_nrt; i++) {
++            if (hot_rt[i]) {
++                emit_routine(out_f[0], i);
++                hot_insns += (size_t)s_rt[i].n;
++            } else {
++                int f = 1 + (cold_idx++ % (nfiles - 1));
++                emit_routine(out_f[f], i);
++                cold_insns += (size_t)s_rt[i].n;
++            }
++        }
++        for (int f = 0; f < nfiles; f++) fclose(out_f[f]);
++        free(out_f);
++        free(hot_rt);
++        fprintf(stderr, "[m68krecomp] hot/cold split: %d hot routines (%zu insns) in %srecomp_00.c, %zu cold insns in 01..%02d\n",
++                nhot_rt, hot_insns, s_prefix, cold_insns, nfiles - 1);
++    } else {
++        for (int f = 0; f < nfiles; f++) {
++            char name[64];
++            snprintf(name, sizeof(name), "%srecomp_%02d.c", s_prefix, f);
++            FILE *o = open_out(dir, name);
++            if (!o) return -1;
++            fprintf(o, "%s/* %s, part %d of %d */\n#include \"%s\"\n", k_banner, game, f + 1, nfiles, hname);
++            for (int i = f; i < s_nrt; i += nfiles) emit_routine(o, i);
++            fclose(o);
++        }
+     }
+ 
+     char tname[96];
+@@ -430,6 +632,21 @@ static int load_entries(const char *path) {
+     return 0;
+ }
+ 
++static int load_hot_entries(const char *path) {
++    FILE *f = fopen(path, "r");
++    if (!f) { fprintf(stderr, "error: cannot open %s\n", path); return -1; }
++    char line[64];
++    int n = 0;
++    while (fgets(line, sizeof(line), f)) {
++        char *end;
++        unsigned long v = strtoul(line, &end, 16);
++        if (end != line) { mark_hot((uint32_t)v); n++; }
++    }
++    fclose(f);
++    fprintf(stderr, "[m68krecomp] %d hot entry points from %s\n", n, path);
++    return 0;
++}
++
+ static int generate(const char *out, int nfiles, const char *name, int scan_pointers) {
+     if (scan_pointers) {
+         /* Code reached only through data (task tables, state pointers):
+@@ -443,6 +660,7 @@ static int generate(const char *out, int nfiles, const char *name, int scan_poin
+     }
+ 
+     while (s_nwork) explore(s_work[--s_nwork]);
++    dedup_routines();
+ 
+     /* Seeds own themselves; other entry points go to the first routine
+      * that contains them. */
+@@ -465,8 +683,8 @@ static int generate(const char *out, int nfiles, const char *name, int scan_poin
+ 
+ int ng_recomp_main(int argc, char **argv, const ng_game_t *game) {
+     const char *rom_path = "roms", *bios_path = NULL, *bios_name = "sp-s2.sp1", *out = "generated";
+-    const char *entries[16];
+-    int nentries = 0, nfiles = 16, scan_pointers = 1;
++    const char *entries[16], *hot_files[16];
++    int nentries = 0, nhot = 0, nfiles = 16, scan_pointers = 1;
+     for (int i = 1; i < argc; i++) {
+         const char *a = argv[i], *next = i + 1 < argc ? argv[i + 1] : NULL;
+         if (!strcmp(a, "--rom-path") && next) { rom_path = next; i++; }
+@@ -476,9 +694,10 @@ int ng_recomp_main(int argc, char **argv, const ng_game_t *game) {
+         else if (!strcmp(a, "--files") && next) { nfiles = atoi(next); i++; }
+         else if (!strcmp(a, "--no-pointer-scan")) scan_pointers = 0;
+         else if (!strcmp(a, "--entries") && next && nentries < 16) { entries[nentries++] = next; i++; }
++        else if (!strcmp(a, "--hot") && next && nhot < 16) { hot_files[nhot++] = next; i++; }
+         else {
+             fprintf(stderr, "usage: %s [--rom-path DIR] [--bios-path DIR] [--bios FILE] [--out DIR]\n"
+-                            "          [--files N] [--entries FILE]...\n", argv[0]);
++                            "          [--files N] [--entries FILE]... [--hot FILE]...\n", argv[0]);
+             return 2;
+         }
+     }
+@@ -508,6 +727,7 @@ int ng_recomp_main(int argc, char **argv, const ng_game_t *game) {
+      * DEMO_END, COIN_SOUND. */
+     add_seed(0x122); add_seed(0x128); add_seed(0x12E); add_seed(0x134);
+     for (int i = 0; i < nentries; i++) if (load_entries(entries[i])) return 1;
++    for (int i = 0; i < nhot; i++) if (load_hot_entries(hot_files[i])) return 1;
+     return generate(out, nfiles, game->name, scan_pointers);
+ }
+ 
+diff --git a/src/ng_profile_3ds.h b/src/ng_profile_3ds.h
+new file mode 100644
+index 0000000..b977d9a
+--- /dev/null
++++ b/src/ng_profile_3ds.h
+@@ -0,0 +1,63 @@
++#ifndef NG_PROFILE_3DS_H
++#define NG_PROFILE_3DS_H
++
++#ifdef __3DS__
++#include <3ds/svc.h>
++#include <3ds/os.h>
++#include <stdint.h>
++#include <stdbool.h>
++
++enum {
++    NG_PROFILE_M68K,
++    NG_PROFILE_Z80,
++    NG_PROFILE_YM2610,
++    NG_PROFILE_SPRITES,
++    NG_PROFILE_FIX,
++    NG_PROFILE_PHASES
++};
++extern uint64_t ng_profile_ticks[NG_PROFILE_PHASES];
++extern bool ng_profile_sample;
++extern bool ng_profile_render_sample;
++extern bool ng_profile_legacy_z80;
++extern bool ng_profile_legacy_sprites;
++extern bool ng_profile_ym2610_fast;
++void ng_profile_frame_complete(void);
++void ng_profile_render_complete(void);
++
++#define NG_PROFILE_BEGIN(name) \
++    uint64_t name = ng_profile_sample ? svcGetSystemTick() : 0
++#define NG_PROFILE_END(name, phase) \
++    do { if (name) ng_profile_ticks[phase] += svcGetSystemTick() - name; } while (0)
++#define NG_PROFILE_RENDER_BEGIN(name) \
++    uint64_t name = ng_profile_render_sample ? svcGetSystemTick() : 0
++#define NG_PROFILE_RENDER_END(name, phase) \
++    do { if (name) ng_profile_ticks[phase] += svcGetSystemTick() - name; } while (0)
++#define NG_PROFILE_RENDER_LINE_BEGIN(name, line) \
++    uint64_t name = (ng_profile_render_sample && (((line) & 15) == 0)) ? svcGetSystemTick() : 0
++#define NG_PROFILE_RENDER_LINE_END(name, phase) \
++    do { if (name) ng_profile_ticks[phase] += (svcGetSystemTick() - name) << 4; } while (0)
++#define NG_PROFILE_BEGIN_EXCLUSIVE(name, nested) \
++    NG_PROFILE_BEGIN(name); \
++    uint64_t name##_nested = name ? (nested) : 0
++#define NG_PROFILE_END_EXCLUSIVE(name, phase, nested) \
++    do { \
++        if (name) { \
++            uint64_t elapsed = svcGetSystemTick() - name; \
++            uint64_t child = (nested) - name##_nested; \
++            if (elapsed >= child) ng_profile_ticks[phase] += elapsed - child; \
++        } \
++    } while (0)
++#else
++#define ng_profile_frame_complete() ((void)0)
++#define ng_profile_render_complete() ((void)0)
++#define NG_PROFILE_BEGIN(name) ((void)0)
++#define NG_PROFILE_END(name, phase) ((void)0)
++#define NG_PROFILE_RENDER_BEGIN(name) ((void)0)
++#define NG_PROFILE_RENDER_END(name, phase) ((void)0)
++#define NG_PROFILE_RENDER_LINE_BEGIN(name, line) ((void)(line))
++#define NG_PROFILE_RENDER_LINE_END(name, phase) ((void)0)
++#define NG_PROFILE_BEGIN_EXCLUSIVE(name, nested) ((void)0)
++#define NG_PROFILE_END_EXCLUSIVE(name, phase, nested) ((void)0)
++#endif
++
++#endif
+diff --git a/src/romload_tool_platform.c b/src/romload_tool_platform.c
+new file mode 100644
+index 0000000..f0d145f
+--- /dev/null
++++ b/src/romload_tool_platform.c
+@@ -0,0 +1,24 @@
++/*
++ * Minimal host hooks for the ROM loader when it is linked into the offline
++ * recompiler utilities. The actual game runtime supplies these hooks from
++ * platform.c (desktop) or platform_3ds.c (console).
++ */
++#include "ng_internal.h"
++#include <stdlib.h>
++
++void *platform_crom_alloc(size_t size) {
++    return size ? malloc(size) : NULL;
++}
++
++void platform_crom_free(void *ptr) {
++    free(ptr);
++}
++
++bool platform_range_writable(const void *ptr, size_t size) {
++    (void)size;
++    return ptr != NULL;
++}
++
++void platform_mem_checkpoint(const char *stage) {
++    (void)stage;
++}
+diff --git a/src/ym2610.h b/src/ym2610.h
+new file mode 100644
+index 0000000..70a1cbd
+--- /dev/null
++++ b/src/ym2610.h
+@@ -0,0 +1,25 @@
++#ifndef NEOGEORECOMP_YM2610_H
++#define NEOGEORECOMP_YM2610_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* The V-ROM buffers are borrowed. The caller must keep them alive until
++ * ym2610_shutdown() or the next successful ym2610_init(). */
++int ym2610_init(const uint8_t *const *vroms, const size_t *sizes, int n);
++void ym2610_reset(void);
++void ym2610_write(int port, uint8_t value);
++uint8_t ym2610_read(int port);
++void ym2610_generate(int16_t *out, size_t frames);
++void ym2610_set_half_rate(int half);
++void ym2610_shutdown(void);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif

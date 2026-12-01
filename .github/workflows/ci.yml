@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# CI has no ROMs, so this applies the reviewed 3DS submodule patches and
+# builds the interpreter-only desktop player and unit/conformance tests.
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-14]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Apply reviewed 3DS submodule patches
+        if: runner.os != 'Windows'
+        run: ./scripts/apply_patches.sh
+
+      - name: Apply reviewed 3DS submodule patches (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: ./scripts/apply_patches.sh
+
+      - name: Install SDL2
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+
+      - name: Install SDL2 (macOS)
+        if: runner.os == 'macOS'
+        run: brew install sdl2
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNEOGEORECOMP_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -C Release
