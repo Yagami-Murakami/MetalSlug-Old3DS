@@ -2,6 +2,12 @@
 <p align="center"><strong>Static recompilation for the original Nintendo 3DS</strong></p>
 
 <p align="center">
+  <img src="assets/demo/old3ds-gameplay.gif" width="400" alt="Real Old Nintendo 3DS gameplay — Metal Slug Native">
+</p>
+
+<p align="center"><em>Real console footage: title screen, tutorial, gameplay, V9.2 bezel and performance HUD. 28.5-second silent loop.</em></p>
+
+<p align="center">
   <a href="docs/V9.1-HardwareFix.md"><img src="https://img.shields.io/badge/Old_3DS-V9.1_HardwareFix-48613b?style=flat-square" alt="V9.1 HardwareFix"></a>
   <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/ARM11-PICA200-c89b42?style=flat-square" alt="ARM11 and PICA200"></a>
   <a href="docs/V9.2-VISUAL.md"><img src="https://img.shields.io/badge/Pixel_Perfect-320x224-48613b?style=flat-square" alt="320x224"></a>
@@ -23,12 +29,6 @@ An unofficial, community-developed static recompilation port of Metal Slug (1996
 > **Bring-Your-Own-ROM source distribution:** This repository contains the reviewed source code, static recompilers, submodule patches, original UI artwork, and reproducible Linux build scripts. No commercial ROMs, BIOS files, ROM-derived C files, or compiled `.cia`/`.3dsx` binaries are distributed here.
 
 ## Physical hardware demo
-
-<p align="center">
-  <img src="assets/demo/old3ds-gameplay.gif" width="400" alt="Real Old Nintendo 3DS gameplay — Metal Slug Native">
-</p>
-
-<p align="center"><em>Real console footage: title screen, tutorial, gameplay, V9.2 bezel and performance HUD. 28.5-second silent loop.</em></p>
 
 This is physical hardware footage, not an emulator render or AI-generated image. The GIF does not establish full-mission stability or audio quality.
 
