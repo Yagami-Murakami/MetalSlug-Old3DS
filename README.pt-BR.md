@@ -2,6 +2,12 @@
 <p align="center"><strong>Recompilação estática para o Nintendo 3DS original</strong></p>
 
 <p align="center">
+  <img src="assets/demo/old3ds-gameplay.gif" width="400" alt="Gameplay real no Old Nintendo 3DS — Metal Slug Native">
+</p>
+
+<p align="center"><em>Gravação do aparelho físico: tela de título, tutorial, gameplay, moldura V9.2 e HUD de desempenho. 28,5 segundos em loop, sem áudio.</em></p>
+
+<p align="center">
   <a href="docs/V9.1-HardwareFix.md"><img src="https://img.shields.io/badge/Old_3DS-V9.1_HardwareFix-48613b?style=flat-square" alt="V9.1 HardwareFix"></a>
   <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/ARM11-PICA200-c89b42?style=flat-square" alt="ARM11 and PICA200"></a>
   <a href="docs/V9.2-VISUAL.md"><img src="https://img.shields.io/badge/Pixel_Perfect-320x224-48613b?style=flat-square" alt="320x224"></a>
@@ -23,12 +29,6 @@ Port não oficial de Metal Slug (1996, Neo Geo MVS) baseado em recompilação es
 > **Distribuição exclusiva de código-fonte (Bring-Your-Own-ROM):** este repositório publica o código-fonte revisado, recompiladores estáticos, patches de submódulos, artes originais de interface e scripts reproduzíveis de compilação. Não distribuímos ROMs comerciais, arquivos BIOS, código C gerado a partir de ROMs nem executáveis `.cia`/`.3dsx` derivados.
 
 ## Demonstração no console físico
-
-<p align="center">
-  <img src="assets/demo/old3ds-gameplay.gif" width="400" alt="Gameplay real no Old Nintendo 3DS — Metal Slug Native">
-</p>
-
-<p align="center"><em>Gravação do aparelho físico: tela de título, tutorial, gameplay, moldura V9.2 e HUD de desempenho. 28,5 segundos em loop, sem áudio.</em></p>
 
 A demonstração é uma gravação real do console, não uma renderização de emulador nem uma imagem gerada por IA. O GIF não comprova estabilidade em todas as missões ou qualidade de áudio.
 
