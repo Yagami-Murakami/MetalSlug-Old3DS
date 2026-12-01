@@ -1,17 +1,15 @@
-# Physical Old 3DS demonstration / Demonstração no console físico
+# Real Old 3DS gameplay / Gameplay no console físico
 
-The developer's 28.5-second recording shows the V9.2-style bezel, title screen, tutorial and gameplay on an original Nintendo 3DS, with the lower-screen performance HUD visible. It is footage of the physical console, not an emulator render. It does not establish full mission coverage or audio quality.
+<p align="center">
+  <img src="old3ds-gameplay.gif" width="400" alt="Real Nintendo 3DS gameplay recording">
+</p>
 
-The recording has been converted to a looping GIF (400 × 300, 6 FPS, no audio). The binary file is pending upload as `assets/demo/old3ds-gameplay.gif`. No game ROMs, BIOS or compiled game code are included.
+Developer-recorded footage on an original Nintendo 3DS, showing the title screen, tutorial, gameplay, V9.2 bezel and the lower-screen performance HUD. The GIF is a 28.5-second silent loop, not an emulator render or an AI-generated illustration.
 
-## Original presentation artwork / Artes originais
+Gravação real do Nintendo 3DS original feita pelo desenvolvedor, mostrando a tela de título, tutorial, gameplay, moldura V9.2 e monitor de desempenho na tela inferior. O GIF tem 28,5 segundos em loop, sem áudio.
 
-| Default bezel | Alternate bezel |
-| --- | --- |
-| ![Default bezel](../v9.2/bezel_default.png) | ![Alternate bezel](../v9.2/bezel_alt.png) |
+The GIF is a demonstration only, not proof of full mission coverage or audio quality. No game ROMs, BIOS or ROM-derived executable code are distributed.
 
-<p align="center"><img src="../v9.2/icon.png" width="96" alt="HOME Menu icon"> &nbsp; <img src="../v9.2/banner.png" width="384" alt="HOME Menu banner"></p>
-
-These are interface artwork previews, not gameplay screenshots. See the [visual report](../../docs/V9.2-VISUAL.md) for technical details and the [physical V9.1 reference](../../docs/V9.1-HardwareFix.md) for the benchmark baseline.
+[Visual report / Relatório visual](../../docs/V9.2-VISUAL.md) · [V9.1 hardware baseline / Referência física](../../docs/V9.1-HardwareFix.md)
 
 [English README](../../README.md) · [Português](../../README.pt-BR.md)
