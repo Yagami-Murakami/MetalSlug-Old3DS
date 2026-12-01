@@ -40,3 +40,10 @@ Publicar código auditado, preservar a V9.1, validar a moldura decorativa e o no
 Projeto original: [sp00nznet/metalslug](https://github.com/sp00nznet/metalslug) e NeoGeoRecomp. Adaptação para Nintendo 3DS e testes físicos: Yagami-Murakami, com desenvolvimento assistido por IA.
 
 A licença MIT do código original e os avisos das dependências devem ser preservados. Metal Slug pertence aos respectivos titulares de direitos (SNK). Este é um projeto de fãs, sem associação oficial com SNK ou Nintendo. Não distribuímos ROMs, BIOS nem código ou binários derivados de ROMs. Veja a [política de publicação](docs/PUBLICATION.md).
+
+## Referência da versão V9.1
+
+- [Correção de hardware e variantes A/B](docs/V9.1-HardwareFix.md)
+- [Flags opcionais](docs/V9.1-FLAGS.md)
+- [Checksums de referência das ROMs](docs/V9.1-ROM-SHA256SUMS.txt)
+- [Licença OpenDSP](LICENSES/OpenDSP.txt)
