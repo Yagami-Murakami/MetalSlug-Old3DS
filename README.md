@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="assets/v9.2/banner.png" width="512" alt="Metal Slug Native — original HOME Menu artwork">
-</p>
-
 <h1 align="center">METAL SLUG NATIVE</h1>
 <p align="center"><strong>Static recompilation for the original Nintendo 3DS</strong></p>
 
@@ -28,25 +24,17 @@ An unofficial, community-developed static recompilation port of Metal Slug (1996
 
 ## Physical hardware demo
 
-The developer's 28.5-second recording shows the title screen, tutorial and gameplay on a **real original Nintendo 3DS**, with the decorative bezel and lower-screen performance HUD.
-
-**[Demonstration gallery and GIF information](assets/demo/README.md)**
-
-### V9.2 visual polish
-
-| Military bezel | Alternate tactical bezel |
-| :---: | :---: |
-| ![Military bezel](assets/v9.2/bezel_default.png) | ![Tactical bezel](assets/v9.2/bezel_alt.png) |
-
 <p align="center">
-  <img src="assets/v9.2/icon.png" width="96" alt="HOME Menu icon">
-  &nbsp;
-  <img src="assets/v9.2/banner.png" width="384" alt="HOME Menu banner">
+  <img src="assets/demo/old3ds-gameplay.gif" width="400" alt="Real Old Nintendo 3DS gameplay — Metal Slug Native">
 </p>
 
-<p align="center"><em>Original interface artwork — not gameplay screenshots.</em></p>
+<p align="center"><em>Real console footage: title screen, tutorial, gameplay, V9.2 bezel and performance HUD. 28.5-second silent loop.</em></p>
 
-The recording demonstrates the bezel on physical hardware. Extended V9.2 validation, including HOME Menu and audio testing, remains open. [V9.2 technical report](docs/V9.2-VISUAL.md).
+This is physical hardware footage, not an emulator render or AI-generated image. The GIF does not establish full-mission stability or audio quality.
+
+[Demo details](assets/demo/README.md) · [V9.2 visual polish](docs/V9.2-VISUAL.md)
+
+---
 
 ## Highlights
 
