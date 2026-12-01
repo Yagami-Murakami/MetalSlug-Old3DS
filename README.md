@@ -1,10 +1,52 @@
-# Metal Slug Native — Old Nintendo 3DS
+<p align="center">
+  <img src="assets/v9.2/banner.png" width="512" alt="Metal Slug Native — original HOME Menu artwork">
+</p>
 
-[Português (Brasil)](README.pt-BR.md)
+<h1 align="center">METAL SLUG NATIVE</h1>
+<p align="center"><strong>Static recompilation for the original Nintendo 3DS</strong></p>
+
+<p align="center">
+  <a href="docs/V9.1-HardwareFix.md"><img src="https://img.shields.io/badge/Old_3DS-V9.1_HardwareFix-48613b?style=flat-square" alt="V9.1 HardwareFix"></a>
+  <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/ARM11-PICA200-c89b42?style=flat-square" alt="ARM11 and PICA200"></a>
+  <a href="docs/V9.2-VISUAL.md"><img src="https://img.shields.io/badge/Pixel_Perfect-320x224-48613b?style=flat-square" alt="320x224"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-657b83?style=flat-square" alt="MIT"></a>
+</p>
+
+<div align="center">
+
+**English** · [Português (Brasil)](README.pt-BR.md)
+
+[Demo](#physical-hardware-demo) · [Build](docs/INSTALLATION.md) · [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Contribute](CONTRIBUTING.md)
+
+</div>
+
+---
 
 An unofficial, community-developed static recompilation port of Metal Slug (1996, Neo Geo MVS) for the original Nintendo 3DS (`ARM11 MPCore @ 268 MHz`, no overclock). Based on [sp00nznet/metalslug](https://github.com/sp00nznet/metalslug) and [NeoGeoRecomp](https://github.com/sp00nznet/neogeorecomp).
 
 > **Bring-Your-Own-ROM source distribution:** This repository contains the reviewed source code, static recompilers, submodule patches, original UI artwork, and reproducible Linux build scripts. No commercial ROMs, BIOS files, ROM-derived C files, or compiled `.cia`/`.3dsx` binaries are distributed here.
+
+## Physical hardware demo
+
+The developer's 28.5-second recording shows the title screen, tutorial and gameplay on a **real original Nintendo 3DS**, with the decorative bezel and lower-screen performance HUD.
+
+**[Demonstration gallery and GIF information](assets/demo/README.md)**
+
+### V9.2 visual polish
+
+| Military bezel | Alternate tactical bezel |
+| :---: | :---: |
+| ![Military bezel](assets/v9.2/bezel_default.png) | ![Tactical bezel](assets/v9.2/bezel_alt.png) |
+
+<p align="center">
+  <img src="assets/v9.2/icon.png" width="96" alt="HOME Menu icon">
+  &nbsp;
+  <img src="assets/v9.2/banner.png" width="384" alt="HOME Menu banner">
+</p>
+
+<p align="center"><em>Original interface artwork — not gameplay screenshots.</em></p>
+
+The recording demonstrates the bezel on physical hardware. Extended V9.2 validation, including HOME Menu and audio testing, remains open. [V9.2 technical report](docs/V9.2-VISUAL.md).
 
 ## Highlights
 
@@ -16,16 +58,24 @@ An unofficial, community-developed static recompilation port of Metal Slug (1996
 
 ## Physical Hardware Validation (`V9.1-HardwareFix` Reference)
 
-Tested by the developer on a physical **Old Nintendo 3DS** (using `V9.1-HardwareFix`, without overclock):
+| Metric | Physical hardware result |
+| :--- | ---: |
+| Simulated frames | **90,354** |
+| Presented frames | **45,176** |
+| Presentation failures | **0** |
+| Average active frame period | **17.327 ms** |
+| Estimated active simulation FPS | **~57.7** |
+| Free heap | 18,850,336 B |
+| Free linear RAM | 2,059,264 B |
+| Audio underruns (boot / runtime) | 6 / 386 |
 
-- **90,354 simulated frames / 45,176 presented frames**, **0 presentation failures**, clean exit (`exit: 0`).
-- **17.327 ms** average active frame period (`~57.7 FPS` active simulation estimate; wall-clock average was lower due to a clock jump / suspension gap in the log).
-- **Memory before cleanup:** `18,850,336 B` free heap, `2,059,264 B` free linear RAM.
-- Audio underruns (`6` boot / `386` runtime) and full-mission endurance remain active areas for testing; Azahar emulator results are documented separately from physical hardware tests.
+The session ended cleanly (`exit: 0`), without overclock. The active-rate estimate is based on the mean frame period; the wall-clock timer recorded a discontinuity. This is not a sustained 60 FPS claim. Audio improvements and full mission coverage remain open.
 
-See [Technical History & Benchmarks](docs/DEVELOPMENT.md) and [System Architecture](docs/ARCHITECTURE.md).
+[Technical history](docs/DEVELOPMENT.md) · [System architecture](docs/ARCHITECTURE.md)
 
 ## Building from Source on Linux (Zero to 3DS)
+
+> This is a source distribution, not a ready-to-play download. Supply your own dumps. An independent clean-clone build still needs confirmation.
 
 1. Install Linux build tools (`git`, `cmake`, `ninja`, `gcc`/`g++`, `python3`, `libsdl2-dev`, Python `Pillow`) and **devkitPro / devkitARM** (`3ds-dev`: `libctru`, `citro2d`, `citro3d`, `picasso`, `tex3ds`, `3dsxtool`, `bannertool`, `makerom`).
 2. Clone with submodules and apply the reviewed 3DS patches:
@@ -59,4 +109,4 @@ See [Technical History & Benchmarks](docs/DEVELOPMENT.md) and [System Architectu
 - **OpenDSP (3DS DSP audio firmware):** Cellenseres — BSD 2-Clause License ([`LICENSES/OpenDSP.txt`](LICENSES/OpenDSP.txt)).
 - **Nintendo Old 3DS port & hardware testing:** Yagami-Murakami, with AI-assisted development.
 
-Metal Slug and Neo Geo are trademarks of SNK Corporation; Nintendo 3DS is a trademark of Nintendo. This is an unofficial fan preservation/technical port with zero commercial assets included.
+Metal Slug and Neo Geo are trademarks of SNK Corporation; Nintendo 3DS is a trademark of Nintendo. This is an unofficial fan preservation/technical port with no commercial ROMs, BIOS or ROM-derived executable code distributed.
